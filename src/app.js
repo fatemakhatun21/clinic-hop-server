@@ -1,6 +1,7 @@
 import express from "express";
 import { toNodeHandler } from "better-auth/node";
 import { auth, origins } from "./config/auth.js";
+import { registrationPhoto } from "./registration-photo.js";
 import cors from "cors";
 
 const app = express();
@@ -15,6 +16,8 @@ app.use(
 );
 
 app.all("/api/auth/*splat", toNodeHandler(auth));
+
+app.post("/api/registration/photo", registrationPhoto(origins));
 
 app.use(express.json());
 

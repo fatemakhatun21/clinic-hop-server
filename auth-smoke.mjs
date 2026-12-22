@@ -22,7 +22,7 @@ async function call(path, body, origin = process.env.CLIENT_URL.split(",")[0]) {
     if (value) cookies.set(key, value);
     else cookies.delete(key);
   }
-  const data = await res.json();
+  const data = res.status === 404 ? null : await res.json();
   console.log(path, res.status, data?.code || "");
   if (/"(token|password)"\s*:/.test(JSON.stringify(data))) throw Error("Sensitive response");
   return { data, ok: res.ok, headers, status: res.status };
@@ -30,6 +30,28 @@ async function call(path, body, origin = process.env.CLIENT_URL.split(",")[0]) {
 
 try {
   const db = await connectDB();
+  const origin = process.env.CLIENT_URL.split(",")[0];
+  const google = { provider: "google", callbackURL: origin + "/", errorCallbackURL: origin + "/login" };
+  const social = "sign-in/social";
+  check((await call(social, { ...google, additionalData: { role: "admin" } })).status === 400, "no social data injection");
+  check((await call(social, { ...google, callbackURL: "https://example.invalid/" })).status === 403, "redirect origin");
+  check((await call("link-social", google)).status === 404, "public provider linking disabled");
+  const start = await call(social, google);
+  const authorize = new URL(start.data.url);
+  const callback = new URL("/api/auth/callback/google", process.env.BETTER_AUTH_URL);
+  check(authorize.origin === "https://accounts.google.com" &&
+    authorize.searchParams.get("redirect_uri") === callback.href &&
+    authorize.searchParams.has("state"), "Google authorization and callback");
+  const cancel = new URL(callback.pathname, "http://127.0.0.1:" + server.address().port);
+  cancel.searchParams.set("state", authorize.searchParams.get("state"));
+  cancel.searchParams.set("error", "access_denied");
+  const redirect = await fetch(cancel, {
+    redirect: "manual",
+    headers: { cookie: [...cookies].map(([k,v]) => k + "=" + v).join("; ") },
+  });
+  check(redirect.status === 302 && redirect.headers.get("location").startsWith(google.errorCallbackURL) &&
+    !(await call("get-session")).data, "cancelled consent leaves no session");
+  cookies.clear();
   const password = "Ab" + randomUUID();
   const signup = "sign-up/email";
   const account = { name: "ClinicHop QA", image: "https://example.org/avatar.png",
