@@ -1,9 +1,11 @@
+import { accessTokens } from "./jwt.js";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 
 export const origins = (process.env.CLIENT_URL || "http://localhost:3000")
   .split(",").map((url) => new URL(url.trim()).origin);
 
 const publicPaths = new Set([
+  "/token", "/jwks",
   "/sign-in/social", "/callback/:id",
   "/sign-up/email", "/sign-in/email", "/get-session", "/sign-out", "/update-user",
 ]);
@@ -24,6 +26,7 @@ function validateProfile({ name, image }, required) {
 }
 
 export const authOptions = {
+  plugins: [accessTokens],
   baseURL: process.env.BETTER_AUTH_URL,
   trustedOrigins: origins,
   socialProviders: {
@@ -42,6 +45,7 @@ export const authOptions = {
   user: {
     additionalFields: {
       role: { type: "string", input: false, defaultValue: "patient" },
+      suspended: { type: "boolean", input: false, defaultValue: false },
       operatorVerified: { type: "boolean", input: false, defaultValue: false },
     },
   },
@@ -63,7 +67,7 @@ export const authOptions = {
       if (path !== "/sign-up/email") return;
       validateProfile(body, true);
       if (!["patient", "operator"].includes(body.requestedRole) ||
-          "role" in body || "operatorVerified" in body) {
+          "role" in body || "operatorVerified" in body || "suspended" in body) {
         invalid("Choose Patient or Doctor / Operator.");
       }
       const { password } = body;
@@ -71,7 +75,7 @@ export const authOptions = {
         invalid("Use at least six characters with uppercase and lowercase letters.");
       }
     }),
-    // Only HttpOnly cookies carry credentials to the browser.
+    // Session secrets stay in HttpOnly cookies. Only /token returns a bearer JWT.
     after: createAuthMiddleware(async (ctx) => {
       const result = ctx.context.returned;
       if (result?.user && result.session) {

@@ -12,7 +12,7 @@ test("Google callback creates patients, preserves roles and refuses email-only l
     BETTER_AUTH_SECRET: randomUUID(),
   });
   const { authOptions } = await import("./src/config/auth-options.js");
-  const records = { user: [], account: [], session: [], verification: [] };
+  const records = { user: [], account: [], session: [], verification: [], jwks: [] };
   const local = betterAuth({ ...authOptions, database: memoryAdapter(records), logger: { disabled: true } });
   const context = await local.$context;
   const google = context.socialProviders.find((provider) => provider.id === "google");
@@ -49,6 +49,14 @@ test("Google callback creates patients, preserves roles and refuses email-only l
   assert.equal(first?.user.role, "patient");
   assert.equal(first.user.operatorVerified, false);
   assert.equal("token" in first.session, false);
+  const { verifyAccessToken } = await import("./src/config/jwt.js");
+  const { token } = await (await call("token")).json();
+  const jwks = await (await call("jwks")).json();
+  const { payload } = await verifyAccessToken(token, jwks);
+  assert.equal(payload.sub, first.user.id);
+  assert.equal(payload.sid, first.session.id);
+  assert.equal(payload.exp - payload.iat, 300);
+  assert.deepEqual(Object.keys(payload).sort(), ["aud", "exp", "iat", "iss", "sid", "sub"]);
   await call("sign-out", {});
   records.user[0].role = "operator";
   const second = await login();

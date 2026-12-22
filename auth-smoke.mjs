@@ -1,4 +1,5 @@
 // Opt-in integration check. Creates two synthetic accounts and retains them.
+import { mock } from "node:test";
 import app from "./src/app.js";
 import { connectDB, client } from "./src/config/db.js";
 import { randomUUID } from "node:crypto";
@@ -22,9 +23,10 @@ async function call(path, body, origin = process.env.CLIENT_URL.split(",")[0]) {
     if (value) cookies.set(key, value);
     else cookies.delete(key);
   }
-  const data = res.status === 404 ? null : await res.json();
+  const bodyText = await res.text();
+  const data = bodyText ? JSON.parse(bodyText) : null;
   console.log(path, res.status, data?.code || "");
-  if (/"(token|password)"\s*:/.test(JSON.stringify(data))) throw Error("Sensitive response");
+  if (path !== "token" && /"(token|password)"\s*:/.test(JSON.stringify(data))) throw Error("Sensitive response");
   return { data, ok: res.ok, headers, status: res.status };
 }
 
@@ -52,13 +54,23 @@ try {
   check(redirect.status === 302 && redirect.headers.get("location").startsWith(google.errorCallbackURL) &&
     !(await call("get-session")).data, "cancelled consent leaves no session");
   cookies.clear();
+  async function access(path, bearer) {
+    const headers = bearer ? { Authorization: "Bearer " + bearer } : {};
+    const res = await fetch("http://127.0.0.1:" + server.address().port + "/api/access/" + path, { headers });
+    return res.status;
+  }
+  check(await access("profile") === 401, "missing JWT");
+  check((await call("token")).status === 401, "no anonymous issuance");
+  check((await call("admin/create-user", {})).status === 404, "no public admin creation");
+  const keys = (await call("jwks")).data.keys;
+  check(keys.length && keys.every(key => !key.d && key.kid), "public JWKS");
   const password = "Ab" + randomUUID();
   const signup = "sign-up/email";
   const account = { name: "ClinicHop QA", image: "https://example.org/avatar.png",
     email: randomUUID() + "@example.org", password, requestedRole: "operator" };
   check((await call(signup, account, "https://example.invalid")).status === 403, "origin");
   for (const patch of [{password:"Abc"}, {password:"abcdef"}, {password:"ABCDEF"},
-      {requestedRole:"admin"}, {role:"admin"}, {operatorVerified:true}]) {
+      {requestedRole:"admin"}, {role:"admin"}, {operatorVerified:true}, {suspended:false}]) {
     check((await call(signup, {...account, ...patch})).status === 400, "registration denied");
   }
   for (const role of ["operator", "patient"]) {
@@ -74,7 +86,32 @@ try {
       password:{$type:"string",$ne:password}}) === 1, "credential stored without plaintext");
     check((await call("update-user",{name:"QA",role:"admin",operatorVerified:true})).status === 400, "profile escalation denied");
     check((await call("get-session")).data?.user?.role === role, "session restored");
+    const token = (await call("token")).data.token;
+    check(await access("profile", token) === 200, "valid JWT");
+    check(await access("dashboard/" + role, token) === 200, "own dashboard");
+    check(await access("dashboard/admin", token) === 403, "admin denied");
+    check(await access("profile", token + "a") === 401, "tampered JWT");
+    if (role === "patient") {
+      mock.timers.enable({ apis: ["Date"], now: Date.now() + 301000 });
+      try {
+        check(await access("profile", token) === 401, "expired JWT");
+      } finally {
+        mock.timers.reset();
+      }
+      // Only change this run's randomly named patient and always restore it.
+      const own = { _id: user._id, email };
+      try {
+        await db.collection("user").updateOne(own, { $set: { role: "operator" } });
+        check(await access("dashboard/patient", token) === 403, "database role change");
+        await db.collection("user").updateOne(own, { $set: { suspended: true } });
+        check(await access("profile", token) === 403, "suspended user");
+        check((await call("token")).status === 403, "suspended token issuance denied");
+      } finally {
+        await db.collection("user").updateOne(own, { $set: { role, suspended: false } });
+      }
+    }
     check((await call("sign-out",{})).ok && !(await call("get-session")).data, "signed out");
+    check(await access("profile", token) === 401, "revoked session");
   }
   check((await call(signup,account)).status === 422, "duplicate");
   const login = {email:account.email,password};

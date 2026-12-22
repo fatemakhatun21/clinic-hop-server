@@ -2,6 +2,7 @@ import express from "express";
 import { toNodeHandler } from "better-auth/node";
 import { auth, origins } from "./config/auth.js";
 import { registrationPhoto } from "./registration-photo.js";
+import { requireJwt, requireRole, roles } from "./middlewares/authorization.js";
 import cors from "cors";
 
 const app = express();
@@ -15,11 +16,23 @@ app.use(
   })
 );
 
-app.all("/api/auth/*splat", toNodeHandler(auth));
+app.all("/api/auth/*splat", (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+}, toNodeHandler(auth));
 
 app.post("/api/registration/photo", registrationPhoto(origins));
 
 app.use(express.json());
+
+function accountAccess(req, res) {
+  res.json(req.auth);
+}
+
+app.get("/api/access/profile", requireJwt, accountAccess);
+for (const role of roles) {
+  app.get("/api/access/dashboard/" + role, requireJwt, requireRole(role), accountAccess);
+}
 
 app.get("/", (req, res) => {
   res.json({
