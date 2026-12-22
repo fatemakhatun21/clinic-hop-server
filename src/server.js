@@ -14,8 +14,8 @@ async function startServer() {
     app.listen(port, () => {
       console.log(`Server running on port ${port}`);
     });
-  } catch (error) {
-    console.error("Server startup failed:", error.message);
+  } catch {
+    console.error("Server startup failed. Check the environment and MongoDB connection.");
     process.exit(1);
   }
 }

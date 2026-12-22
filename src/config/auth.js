@@ -1,0 +1,79 @@
+import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
+import { mongodbAdapter } from "@better-auth/mongo-adapter";
+import { client, db } from "./db.js";
+
+export const origins = (process.env.CLIENT_URL || "http://localhost:3000")
+  .split(",").map((url) => new URL(url.trim()).origin);
+
+const publicPaths = new Set([
+  "/sign-up/email", "/sign-in/email", "/get-session", "/sign-out", "/update-user",
+]);
+
+function invalid(message) {
+  throw new APIError("BAD_REQUEST", { message });
+}
+
+function validateProfile({ name, image }, required) {
+  if ((required || name !== undefined) && (typeof name !== "string" || !name.trim())) {
+    invalid("Enter your full name.");
+  }
+  if (!required && image === undefined) return;
+  const url = typeof image === "string" && URL.parse(image);
+  if (!url || !/^https?:\/\//i.test(image) || /\s/.test(image) || url.username || url.password) {
+    invalid("Enter a full HTTP or HTTPS image URL.");
+  }
+}
+
+export const auth = betterAuth({
+  baseURL: process.env.BETTER_AUTH_URL,
+  trustedOrigins: origins,
+  database: mongodbAdapter(db, { client }),
+  emailAndPassword: { enabled: true, minPasswordLength: 6 },
+  user: {
+    additionalFields: {
+      role: { type: "string", input: false, defaultValue: "patient" },
+      operatorVerified: { type: "boolean", input: false, defaultValue: false },
+    },
+  },
+  hooks: {
+    before: createAuthMiddleware(async ({ path, body }) => {
+      if (!publicPaths.has(path)) throw new APIError("NOT_FOUND");
+      if (path === "/update-user") {
+        if (Object.keys(body).some((key) => !["name", "image"].includes(key))) {
+          invalid("Only name and image can be updated.");
+        }
+        validateProfile(body, false);
+      }
+      if (path !== "/sign-up/email") return;
+      validateProfile(body, true);
+      if (!["patient", "operator"].includes(body.requestedRole) ||
+          "role" in body || "operatorVerified" in body) {
+        invalid("Choose Patient or Doctor / Operator.");
+      }
+      const { password } = body;
+      if (password.length < 6 || !/[A-Z]/.test(password) || !/[a-z]/.test(password)) {
+        invalid("Use at least six characters with uppercase and lowercase letters.");
+      }
+    }),
+    // Only HttpOnly cookies carry credentials to the browser.
+    after: createAuthMiddleware(async (ctx) => {
+      const result = ctx.context.returned;
+      if (result?.user && result.session) {
+        const { id, userId, expiresAt } = result.session;
+        return ctx.json({ user: result.user, session: { id, userId, expiresAt } });
+      }
+      if (result?.user && "token" in result) return ctx.json({ user: result.user });
+    }),
+  },
+  databaseHooks: {
+    user: {
+      create: {
+        before: async (user, ctx) => {
+          const operator = ctx?.path === "/sign-up/email" && ctx.body.requestedRole === "operator";
+          return { data: { ...user, role: operator ? "operator" : "patient", operatorVerified: false } };
+        },
+      },
+    },
+  },
+});

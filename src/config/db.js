@@ -11,13 +11,11 @@ if (!uri || !dbName) {
   throw new Error("Missing MongoDB configuration");
 }
 
-const client = new MongoClient(uri);
+export const client = new MongoClient(uri);
+export const db = client.db(dbName);
 
 export async function connectDB() {
   await client.connect();
-
-  const db = client.db(dbName);
-
   await db.command({ ping: 1 });
 
   console.log("MongoDB connected successfully");
