@@ -3,6 +3,7 @@ import { toNodeHandler } from "better-auth/node";
 import { auth, origins } from "./config/auth.js";
 import { registrationPhoto } from "./registration-photo.js";
 import { requireJwt, requireRole, roles } from "./middlewares/authorization.js";
+import { patient } from "./patient/routes.js";
 import cors from "cors";
 
 const app = express();
@@ -24,6 +25,7 @@ app.all("/api/auth/*splat", (req, res, next) => {
 app.post("/api/registration/photo", registrationPhoto(origins));
 
 app.use(express.json());
+app.use("/api/patient", patient);
 
 function accountAccess(req, res) {
   res.json(req.auth);
