@@ -4,6 +4,7 @@ import { auth, origins } from "./config/auth.js";
 import { registrationPhoto } from "./registration-photo.js";
 import { requireJwt, requireRole, roles } from "./middlewares/authorization.js";
 import { patient } from "./patient/routes.js";
+import { operator } from "./operator/routes.js";
 import cors from "cors";
 
 const app = express();
@@ -26,6 +27,7 @@ app.post("/api/registration/photo", registrationPhoto(origins));
 
 app.use(express.json());
 app.use("/api/patient", patient);
+app.use("/api", operator);
 
 function accountAccess(req, res) {
   res.json(req.auth);

@@ -37,6 +37,8 @@ try {
   const { ensurePatientCollections } = await import("./src/patient/schema.js");
   await ensurePatientCollections(db);
   await ensurePatientCollections(db);
+  const { ensureOperatorCollections } = await import("./src/operator/schema.js");
+  await ensureOperatorCollections(db);
   const { default: app } = await import("./src/app.js");
   server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -51,7 +53,13 @@ try {
       }),
     });
     assert.equal(signup.status, 200);
-    const cookie = signup.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
+    // Like a browser, replace earlier cookies with the last value for the same name.
+    const jar = new Map();
+    for (const header of signup.headers.getSetCookie()) {
+      const pair = header.split(";")[0];
+      jar.set(pair.split("=")[0], pair);
+    }
+    const cookie = [...jar.values()].join("; ");
     const grant = await fetch(base + "auth/token", { headers: { origin, cookie } });
     assert.equal(grant.status, 200);
     const { token } = await grant.json();
@@ -129,6 +137,8 @@ try {
   for (const [key, value] of Object.entries(fields)) assert.equal(profile[key], value);
   assert.equal((await request(other, "profile")).name, "Test");
   console.log("PASS profile persistence, validation and escalation prevention");
+  const { checkOperator } = await import("./operator-checks.mjs");
+  await checkOperator({ db, base, operator, register, owner, other });
 } finally {
   server?.close();
   try {

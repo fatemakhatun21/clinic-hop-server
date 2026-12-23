@@ -1,0 +1,130 @@
+// Invoked only inside patient-smoke.mjs after test collection isolation.
+import assert from "node:assert/strict";
+import sharp from "sharp";
+import { randomUUID } from "node:crypto";
+
+export async function checkOperator({ db, base, operator, register, owner, other }) {
+  const second = await register("operator");
+  async function api(who, path, method = "GET", body, expected = 200) {
+    const headers = who ? { Authorization: "Bearer " + who.token } : {};
+    if (body && !(body instanceof FormData)) {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(body);
+    }
+    const res = await fetch(base + path, { method, headers, body });
+    if (expected === null) return res.status;
+    assert.equal(res.status, expected, method + " " + path + " returned " + res.status);
+    if (!res.ok || res.status === 204) return;
+    if (res.headers.has("content-disposition")) return res.text();
+    return res.json();
+  }
+
+  const profile = "operator/profile";
+  const slot = { date: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10),
+    start: "10:00", end: "11:00", feeMinor: 75000, mode: "online" };
+  await api(null, profile, "GET", null, 401);
+  await api(owner, profile, "GET", null, 403);
+  await api(operator, "slots", "POST", slot, 403);
+  const form = new FormData();
+  for (const field of ["clinic", "location", "bio", "specialization", "qualifications", "licenseNumber"]) form.set(field, "Test");
+  form.set("experience", "5");
+  const bytes = await sharp({ create: { width: 12, height: 12, channels: 3, background: "white" } }).png().toBuffer();
+  for (const field of ["license", "certificate"]) form.set(field, new Blob([bytes], { type: "image/png" }), "test.png");
+  form.set("active", "true");
+  await api(operator, profile, "PUT", form, 400);
+  form.delete("active");
+  await api(operator, profile, "PUT", form);
+  assert.equal((await api(operator, profile)).verified, false);
+  await api(operator, "analytics/operator", "GET", null, 403);
+
+  for (const actor of [operator, second]) {
+    await db.collection("user").updateOne({ _id: actor.id }, { $set: { operatorVerified: true } });
+    await db.collection("operatorProfiles").updateOne({ _id: actor.id }, {
+      $set: { active: true, approved: { doctorName: "Approved", clinic: "Approved clinic" }, reviewStatus: "approved" },
+    }, { upsert: true });
+  }
+  await api(operator, profile, "PUT", form);
+  for (const patch of [{ doctorId: second.id }, { date: "2020-02-30" }, { start: "12:00" }, { feeMinor: -1 }, { mode: "unknown" }]) {
+    await api(operator, "slots", "POST", { ...slot, ...patch }, 400);
+  }
+  const race = await Promise.all(["10:00", "10:15", "10:30"].map(start =>
+    api(operator, "slots", "POST", { ...slot, start }, null)));
+  assert.deepEqual(race.sort(), [201, 409, 409]);
+  const [first] = await api(operator, "slots");
+  assert.equal(first.clinic, "Approved clinic");
+  const url = "slots/" + first._id;
+  const next = await api(operator, "slots", "POST", { ...slot, start: "11:00", end: "12:00" }, 201);
+  await api(operator, url, "PUT", { ...slot, end: "11:01" }, 409);
+  await api(operator, url, "PUT", slot, 204);
+  await api(second, url, "DELETE", null, 404);
+  await api(operator, "slots/" + next.id, "DELETE", null, 204);
+  console.log("PASS private application, approval boundary, slot CRUD, adjacency, ownership and concurrent overlap");
+
+  const visits = db.collection("appointments");
+  const visit = { doctorId: operator.id, doctorName: "Approved", patientId: owner.id,
+    startsAt: new Date(), createdAt: new Date(), status: "pending", sharedHistory: "Shared for this visit",
+    symptomLogs: [{ text: "Test log", recordedAt: new Date(), private: "hidden" }], privateNotes: "hidden" };
+  const { ObjectId } = await import("mongodb");
+  const { insertedId } = await visits.insertOne({ ...visit, slotId: new ObjectId(first._id) });
+  await api(operator, url, "DELETE", null, 409);
+  await api(operator, url, "PUT", slot, 409);
+  await visits.insertOne({ ...visit, doctorId: second.id, patientId: other.id });
+  const queue = "operator/appointments";
+  const path = queue + "/" + insertedId;
+  const patient = "patient/appointments/" + insertedId;
+  assert.equal((await api(operator, queue)).items.length, 1);
+  await api(second, path, "GET", null, 404);
+  await api(second, path, "PATCH", { action: "present" }, 404);
+  const context = await api(operator, path);
+  assert.equal(context.symptomLogs[0].text, "Test log");
+  assert.ok(!JSON.stringify(context).includes("hidden"));
+  const act = (action, status = 204) => api(operator, path, "PATCH", { action }, status);
+  await act("complete", 409);
+  await act("absent");
+  await act("start", 409);
+  await act("present");
+  await visits.updateOne({ _id: insertedId }, { $set: { paymentRequired: true } });
+  await act("start", 409);
+  await visits.updateOne({ _id: insertedId }, { $set: { paymentRequired: false } });
+  await act("start");
+  await act("start", 409);
+  for (const type of ["prescription", "notes"]) {
+    const suffix = "/documents/" + type;
+    const draft = { text: "Test " + type, issue: false };
+    await api(second, path + suffix, "PUT", draft, 404);
+    await api(operator, path + suffix, "PUT", draft, 204);
+    await api(owner, patient + suffix, "GET", null, 404);
+    await act("complete", 409);
+    await api(second, path + suffix, "DELETE", null, 404);
+    await api(operator, path + suffix, "DELETE", null, 204);
+    await api(operator, path + suffix, "PUT", { ...draft, issue: true }, 204);
+    await api(operator, path + suffix, "PUT", draft, 409);
+    await api(operator, path + suffix, "DELETE", null, 404);
+    await api(other, patient + suffix, "GET", null, 404);
+    await api(second, path + suffix, "GET", null, 404);
+    assert.ok((await api(operator, path + suffix)).includes(draft.text));
+    assert.ok((await api(owner, patient + suffix)).includes(draft.text));
+  }
+  await act("complete");
+  await act("present", 409);
+  const confirmed = await visits.insertOne({ ...visit, status: "confirmed", attendance: "present" });
+  await api(operator, queue + "/" + confirmed.insertedId, "PATCH", { action: "start" }, 204);
+  assert.equal((await visits.findOne({ _id: confirmed.insertedId })).bookingStatus, "confirmed");
+  console.log("PASS booked slot protection, scoped queue and history, attendance, transitions and document permissions");
+
+  const transaction = { appointmentId: insertedId, patientId: owner.id, createdAt: new Date(), paidAt: new Date(),
+    status: "paid", currency: "BDT", amountMinor: 75000 };
+  for (const extra of [{ verifiedAt: new Date() }, {}, { verifiedAt: new Date(), patientId: other.id }]) {
+    await db.collection("payments").insertOne({ ...transaction, ...extra, transactionId: randomUUID() });
+  }
+  await db.collection("reviews").insertOne({ appointmentId: insertedId, patientId: owner.id, rating: 4 });
+  const stats = await api(operator, "analytics/operator");
+  assert.deepEqual(stats.revenue, [{ currency: "BDT", amountMinor: 75000 }]);
+  assert.deepEqual(stats.rating, { average: 4, count: 1 });
+  assert.equal(stats.monthly[0].count, 2);
+  assert.deepEqual((await api(second, "analytics/operator")).revenue, []);
+  await api(owner, "analytics/operator", "GET", null, 403);
+  await db.collection("operatorProfiles").updateOne({ _id: operator.id }, { $set: { active: false } });
+  await api(operator, "slots", "POST", slot, 403);
+  console.log("PASS operator aggregation, verified revenue, rating, monthly count and inactive specialist denial");
+}

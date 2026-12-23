@@ -1,4 +1,5 @@
 import { ensurePatientCollections } from "./patient/schema.js";
+import { ensureOperatorCollections } from "./operator/schema.js";
 import app from "./app.js";
 import { connectDB } from "./config/db.js";
 
@@ -10,7 +11,9 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 
 async function startServer() {
   try {
-    await ensurePatientCollections(await connectDB());
+    const db = await connectDB();
+    await ensurePatientCollections(db);
+    await ensureOperatorCollections(db);
 
     app.listen(port, () => {
       console.log(`Server running on port ${port}`);

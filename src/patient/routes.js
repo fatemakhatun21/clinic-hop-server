@@ -2,6 +2,7 @@ import { Router } from "express";
 import { ObjectId } from "mongodb";
 import { db } from "../config/db.js";
 import { requireJwt, requireRole } from "../middlewares/authorization.js";
+import { downloadDocument } from "../operator/visits.js";
 import { sendReceipt } from "./receipt.js";
 
 export const patient = Router();
@@ -9,7 +10,7 @@ patient.use(requireJwt, requireRole("patient"));
 
 const visits = db.collection("appointments");
 const payments = db.collection("payments");
-const visitFields = { doctorName: 1, specialty: 1, clinic: 1, mode: 1, startsAt: 1, status: 1 };
+const visitFields = { "documents.prescription.issuedAt": 1, "documents.notes.issuedAt": 1, doctorName: 1, specialty: 1, clinic: 1, mode: 1, startsAt: 1, status: 1 };
 const paymentFields = { appointmentId: 1, transactionId: 1, createdAt: 1, paidAt: 1, currency: 1, amountMinor: 1, status: 1 };
 const upcoming = () => ({ startsAt: { $gte: new Date() }, status: { $in: ["pending", "confirmed"] } });
 
@@ -49,6 +50,8 @@ patient.param("id", (req, res, next, value) => {
   req.ownedRecord = { _id: new ObjectId(value), patientId: req.auth.userId };
   next();
 });
+
+patient.get("/appointments/:id/documents/:type", downloadDocument);
 
 patient.patch("/appointments/:id/cancel", async (req, res) => {
   const now = new Date();
