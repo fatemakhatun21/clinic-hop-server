@@ -7,6 +7,7 @@ import { patient } from "./patient/routes.js";
 import { operator } from "./operator/routes.js";
 import cors from "cors";
 
+import { directory } from "./booking/directory.js";
 import { admin, publicDepartments } from "./admin/routes.js";
 
 const app = express();
@@ -28,6 +29,7 @@ app.all("/api/auth/*splat", (req, res, next) => {
 app.post("/api/registration/photo", registrationPhoto(origins));
 
 app.use(express.json());
+app.use("/api/doctors", directory);
 app.use("/api/patient", patient);
 app.use("/api/admin", admin);
 app.get("/api/departments", publicDepartments);

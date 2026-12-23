@@ -3,6 +3,7 @@ import { ObjectId } from "mongodb";
 import { db } from "../config/db.js";
 import { requireJwt, requireRole } from "../middlewares/authorization.js";
 import { downloadDocument } from "../operator/visits.js";
+import { reserve, cancel } from "../booking/reservations.js";
 import { sendReceipt } from "./receipt.js";
 
 export const patient = Router();
@@ -10,7 +11,7 @@ patient.use(requireJwt, requireRole("patient"));
 
 const visits = db.collection("appointments");
 const payments = db.collection("payments");
-const visitFields = { "documents.prescription.issuedAt": 1, "documents.notes.issuedAt": 1, doctorName: 1, specialty: 1, clinic: 1, mode: 1, startsAt: 1, status: 1 };
+const visitFields = { feeMinor: 1, currency: 1, paymentStatus: 1, holdExpiresAt: 1, cancellationReason: 1, "documents.prescription.issuedAt": 1, "documents.notes.issuedAt": 1, doctorName: 1, specialty: 1, clinic: 1, mode: 1, startsAt: 1, status: 1 };
 const paymentFields = { appointmentId: 1, transactionId: 1, createdAt: 1, paidAt: 1, currency: 1, amountMinor: 1, status: 1 };
 const upcoming = () => ({ startsAt: { $gte: new Date() }, status: { $in: ["pending", "confirmed"] } });
 
@@ -35,6 +36,8 @@ async function list(req, res, collection, filter, projection, sort) {
   res.json({ items: items.slice(0, 10), hasMore: items.length > 10 });
 }
 
+patient.post("/appointments", reserve);
+
 patient.get("/appointments", (req, res) => {
   const view = req.query.view ?? "all";
   if (!["all", "upcoming", "completed", "cancelled"].includes(view)) return res.sendStatus(400);
@@ -53,14 +56,7 @@ patient.param("id", (req, res, next, value) => {
 
 patient.get("/appointments/:id/documents/:type", downloadDocument);
 
-patient.patch("/appointments/:id/cancel", async (req, res) => {
-  const now = new Date();
-  const result = await visits.updateOne({ ...req.ownedRecord, status: "pending" },
-    { $set: { status: "cancelled", cancelledAt: now, updatedAt: now } });
-  if (result.modifiedCount) return res.json({ status: "cancelled" });
-  const owned = await visits.findOne(req.ownedRecord, { projection: { _id: 1 } });
-  res.sendStatus(owned ? 409 : 404);
-});
+patient.patch("/appointments/:id/cancel", cancel);
 
 patient.get("/payments/:id/receipt", async (req, res) => {
   const payment = await payments.findOne({ ...req.ownedRecord, status: "paid" }, { projection: paymentFields });

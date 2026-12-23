@@ -141,6 +141,8 @@ try {
   await checkOperator({ db, base, operator, register, owner, other });
   const { checkAdmin } = await import("./admin-checks.mjs");
   await checkAdmin({ db, base, operator, register, owner, other });
+  const { checkBooking } = await import("./booking-checks.mjs");
+  await checkBooking({ db, base, register });
 } finally {
   server?.close();
   try {

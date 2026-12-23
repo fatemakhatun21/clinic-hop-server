@@ -50,7 +50,7 @@ const reports = {
   },
   appointments: {
     collection: "appointments",
-    fields: { doctorName: 1, doctorId: 1, patientId: 1, startsAt: 1, status: 1, specialty: 1, clinic: 1 },
+    fields: { paymentStatus: 1, holdExpiresAt: 1, doctorName: 1, doctorId: 1, patientId: 1, startsAt: 1, status: 1, specialty: 1, clinic: 1 },
     joins: [lookup("user", "patientId", "patient", { name: 1, email: 1 }),
       { $set: { patient: { $first: "$patient" } } }],
     search: ["doctorName", "patient.name", "patient.email", "specialty", "clinic"],

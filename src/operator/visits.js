@@ -18,7 +18,7 @@ queue.get("/", async (req, res) => {
     { $lookup: { from: db.collection("user").collectionName, localField: "patientId", foreignField: "_id", as: "patient",
       pipeline: [{ $project: { name: 1 } }] } },
     { $project: { patientName: { $first: "$patient.name" }, startsAt: 1, status: 1, attendance: 1, mode: 1, clinic: 1,
-      paymentRequired: 1 } },
+      paymentStatus: 1, holdExpiresAt: 1, paymentRequired: 1 } },
   ]).toArray();
   res.json({ items: items.slice(0, 20), more: items.length > 20 });
 });

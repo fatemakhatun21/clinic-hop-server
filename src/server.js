@@ -1,6 +1,7 @@
 import { ensurePatientCollections } from "./patient/schema.js";
 import { ensureOperatorCollections } from "./operator/schema.js";
 import { ensureAdminCollections } from "./admin/routes.js";
+import { startExpiry } from "./booking/reservations.js";
 import app from "./app.js";
 import { connectDB } from "./config/db.js";
 
@@ -16,6 +17,7 @@ async function startServer() {
     await ensurePatientCollections(db);
     await ensureOperatorCollections(db);
     await ensureAdminCollections();
+    await startExpiry();
 
     app.listen(port, () => {
       console.log(`Server running on port ${port}`);
