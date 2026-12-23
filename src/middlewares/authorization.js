@@ -40,6 +40,7 @@ export async function requireJwt(req, res, next) {
     ]);
     if (!session || !user) return unauthorized(res);
     if (user.suspended || !roles.includes(user.role)) return forbidden(res);
+    req.sessionId = new ObjectId(sid);
     req.auth = { userId, role: user.role, operatorVerified: user.operatorVerified === true };
   } catch (error) {
     if (error instanceof errors.JOSEError) return unauthorized(res);

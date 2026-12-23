@@ -14,6 +14,7 @@ export async function profile(req, res) {
   const data = record?.application ?? record?.approved ?? {};
   res.json({
     details: Object.fromEntries([...fields, "experience"].map(key => [key, data[key] ?? ""])),
+    reviewReason: record?.reviewStatus === "rejected" ? record.reviewReason : undefined,
     reviewStatus: record?.reviewStatus ?? "not submitted",
     verified: req.auth.operatorVerified && record?.active === true && !!record.approved?.clinic,
   });
@@ -50,7 +51,7 @@ export const submitProfile = [
     }
     const user = await db.collection("user").findOne({ _id: req.auth.userId }, { projection: { name: 1 } });
     application.doctorName = user.name;
-    // Only a future privileged review may replace approved or change active.
+    // Only admin review may replace approved or change active.
     await profiles.updateOne({ _id: req.auth.userId }, {
       $set: { application, reviewStatus: "pending", submittedAt: new Date() },
     }, { upsert: true });

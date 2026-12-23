@@ -7,6 +7,8 @@ import { patient } from "./patient/routes.js";
 import { operator } from "./operator/routes.js";
 import cors from "cors";
 
+import { admin, publicDepartments } from "./admin/routes.js";
+
 const app = express();
 
 app.disable("x-powered-by");
@@ -27,6 +29,8 @@ app.post("/api/registration/photo", registrationPhoto(origins));
 
 app.use(express.json());
 app.use("/api/patient", patient);
+app.use("/api/admin", admin);
+app.get("/api/departments", publicDepartments);
 app.use("/api", operator);
 
 function accountAccess(req, res) {

@@ -139,6 +139,8 @@ try {
   console.log("PASS profile persistence, validation and escalation prevention");
   const { checkOperator } = await import("./operator-checks.mjs");
   await checkOperator({ db, base, operator, register, owner, other });
+  const { checkAdmin } = await import("./admin-checks.mjs");
+  await checkAdmin({ db, base, operator, register, owner, other });
 } finally {
   server?.close();
   try {
