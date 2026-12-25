@@ -5,6 +5,7 @@ import { db } from "../config/db.js";
 const visits = db.collection("appointments");
 export const queue = Router();
 const open = ["pending", "confirmed", "in_progress"];
+const earlyStartMs = 15 * 60 * 1000;
 const types = ["prescription", "notes"];
 
 queue.get("/", async (req, res) => {
@@ -18,9 +19,9 @@ queue.get("/", async (req, res) => {
     { $lookup: { from: db.collection("user").collectionName, localField: "patientId", foreignField: "_id", as: "patient",
       pipeline: [{ $project: { name: 1 } }] } },
     { $project: { patientName: { $first: "$patient.name" }, startsAt: 1, status: 1, attendance: 1, mode: 1, clinic: 1,
-      paymentStatus: 1, holdExpiresAt: 1, paymentRequired: 1 } },
+      paymentStatus: 1, holdExpiresAt: 1, paymentRequired: 1, feeMinor: 1 } },
   ]).toArray();
-  res.json({ items: items.slice(0, 20), more: items.length > 20 });
+  res.json({ items: items.slice(0, 20), more: items.length > 20, serverTime: new Date(), earlyStartMs });
 });
 
 queue.param("id", (req, res, next, value) => {
@@ -39,8 +40,14 @@ queue.get("/:id", async (req, res) => {
   res.json(visit);
 });
 
+// Apply the eligibility test to the write itself, including completion and document changes.
+const careEligible = { $or: [
+  { paymentRequired: { $ne: true }, paymentStatus: { $exists: false }, feeMinor: { $not: { $gt: 0 } } },
+  { paymentStatus: "paid", status: { $in: ["confirmed", "in_progress"] } },
+] };
+
 async function update(req, res, conditions, changes) {
-  const result = await visits.updateOne({ ...req.assigned, ...conditions }, {
+  const result = await visits.updateOne({ ...req.assigned, ...careEligible, ...conditions }, {
     $set: { ...changes, updatedAt: new Date() },
   });
   if (result.matchedCount) return res.sendStatus(204);
@@ -58,10 +65,12 @@ queue.patch("/:id", async (req, res) => {
     const visit = await visits.findOne(req.assigned, { projection: { status: 1 } });
     if (!visit) return res.sendStatus(404);
     if (!["pending", "confirmed"].includes(visit.status)) return res.sendStatus(409);
-    const conditions = { status: visit.status, attendance: "present" };
-    if (visit.status === "pending") conditions.paymentRequired = { $ne: true };
+    const now = new Date();
+    const conditions = { status: visit.status, attendance: "present",
+      startsAt: { $type: "date", $lte: new Date(now.getTime() + earlyStartMs) } };
+
     return update(req, res, conditions, {
-      bookingStatus: visit.status, status: "in_progress", startedAt: new Date(),
+      bookingStatus: visit.status, status: "in_progress", startedAt: now,
     });
   }
   if (action === "complete") {
@@ -92,7 +101,7 @@ queue.delete("/:id/documents/:type", async (req, res) => {
   if (!types.includes(type)) return res.sendStatus(400);
   const path = "documents." + type;
   const result = await visits.updateOne({
-    ...req.assigned, status: "in_progress",
+    ...req.assigned, ...careEligible, status: "in_progress",
     [path]: { $exists: true }, [path + ".issuedAt"]: { $exists: false },
   }, { $unset: { [path]: "" }, $set: { updatedAt: new Date() } });
   res.sendStatus(result.modifiedCount ? 204 : 404);

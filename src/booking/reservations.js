@@ -1,3 +1,5 @@
+import { resolveDepartment } from "./departments.js";
+import { validFee } from "./fees.js";
 import { ObjectId } from "mongodb";
 import { provider } from "../payments/gateway.js";
 import { client, db } from "../config/db.js";
@@ -105,15 +107,18 @@ export async function reserve(req, res) {
   const result = await transaction(async session => {
     const slot = await slots.findOne({ _id: new ObjectId(slotId) }, { session });
     if (!slot) return 404;
-    if (slot.status !== "available" || slot.appointmentId || slot.startsAt <= new Date() ||
+    if (!validFee(slot.feeMinor) || slot.currency !== "BDT" || slot.status !== "available" || slot.appointmentId || slot.startsAt <= new Date() ||
         slot.updatedAt?.toISOString() !== version) return 409;
     const { doctorId, startsAt, endsAt, feeMinor, currency, mode } = slot;
 
     // Serialize with scheduling, verification, role changes and other bookings by this patient.
     const profile = await db.collection("operatorProfiles").findOneAndUpdate(
       { _id: doctorId, ...approved }, { $inc: { scheduleVersion: 1 } },
-      { session, projection: { "approved.doctorName": 1, "approved.specialization": 1, "approved.clinic": 1 } });
-    if (!profile || !(await users.updateOne({ _id: doctorId, ...eligible },
+      { session, projection: { "approved.doctorName": 1, "approved.specialization": 1, "approved.departmentSlug": 1, "approved.clinic": 1 } });
+    if (!profile) return 409;
+    const departmentSlug = await resolveDepartment(profile.approved, session, { booking: true });
+    if (departmentSlug === false) return 409;
+    if (!(await users.updateOne({ _id: doctorId, ...eligible },
       { $inc: { bookingVersion: 1 } }, { session })).matchedCount) return 409;
     if (!(await users.updateOne({ _id: patientId, role: "patient", suspended: { $ne: true } },
       { $inc: { bookingVersion: 1 } }, { session })).matchedCount ||
@@ -132,7 +137,7 @@ export async function reserve(req, res) {
     const { doctorName, specialization, clinic } = profile.approved;
     const summary = { _id, status: "pending", paymentStatus: "unpaid", holdExpiresAt, feeMinor, currency };
     await visits.insertOne({ ...summary, slotId: slot._id, doctorId, patientId, doctorName, clinic,
-      ...(specialization && { specialty: specialization }), startsAt, endsAt, mode, paymentRequired: true,
+      ...(departmentSlug && { departmentSlug }), ...(specialization && { specialty: specialization }), startsAt, endsAt, mode, paymentRequired: true,
       sharedHistory: history.trim(), symptomLogs: [{ text: symptoms.trim(), recordedAt: now }],
       createdAt: now, updatedAt: now }, { session });
     return summary;

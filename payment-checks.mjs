@@ -9,7 +9,7 @@ export async function checkPayments({ db, base, patient, other, admin, register 
   const slots = db.collection("slots");
   const users = db.collection("user");
   await users.updateOne({ _id: doctor.id }, { $set: { operatorVerified: true } });
-  await users.updateOne({ _id: patient.id }, { $set: { phone: "01700000000" } });
+  await users.updateMany({ _id: { $in: [patient.id, other.id] } }, { $set: { phone: "01700000000" } });
   const approved = { doctorName: "Sandbox test", clinic: "Test clinic", specialization: "Test" };
   await db.collection("operatorProfiles").insertOne({ _id: doctor.id, approved, active: true, reviewStatus: "approved" });
   Object.assign(process.env, { SSLCOMMERZ_STORE_ID: "test", SSLCOMMERZ_STORE_PASSWORD: "test",
@@ -40,11 +40,11 @@ export async function checkPayments({ db, base, patient, other, admin, register 
       body: new URLSearchParams({ tran_id, status: "VALID", amount: "99999", ...(val_id && { val_id }) }) });
   }
   let sequence = 0;
-  async function book(who = patient, reuse) {
+  async function book(who = patient, reuse, feeMinor = 60000) {
     const now = new Date();
     const start = Date.now() + (++sequence + 10) * 86400000;
     const slot = reuse ?? { _id: new ObjectId(), doctorId: doctor.id, ...approved, mode: "online",
-      status: "available", startsAt: new Date(start), endsAt: new Date(start + 1800000), feeMinor: 60000,
+      status: "available", startsAt: new Date(start), endsAt: new Date(start + 1800000), feeMinor,
       currency: "BDT", updatedAt: now };
     if (!reuse) await slots.insertOne(slot);
     const res = await api("patient/appointments", who, { slotId: slot._id, version: slot.updatedAt, symptoms: "private intake" });
@@ -61,6 +61,16 @@ export async function checkPayments({ db, base, patient, other, admin, register 
     assert.equal((await api(a.pay, admin, billing)).status, 403);
     assert.equal((await api(a.pay, other, billing)).status, 404);
     assert.equal((await api(a.pay, patient, { ...billing, amount: 1 })).status, 400);
+    const invalidProfile = await book(other);
+    for (const phone of [null, "12", "invalid", 123456789]) {
+      await users.updateOne({ _id: other.id }, { $set: { phone } });
+      const rejected = await api(invalidProfile.pay, other, billing);
+      assert.equal(rejected.status, 422);
+      assert.deepEqual(await rejected.json(), { field: "phone" });
+    }
+    assert.equal(sessions, 0);
+    assert.equal(await payments.countDocuments({ appointmentId: invalidProfile.id }), 0);
+    await users.updateOne({ _id: other.id }, { $set: { phone: "01700000000" } });
     process.env.SSLCOMMERZ_IS_LIVE = "true";
     assert.equal((await api(a.pay, patient, billing)).status, 503);
     process.env.SSLCOMMERZ_IS_LIVE = "false";
@@ -127,6 +137,25 @@ export async function checkPayments({ db, base, patient, other, admin, register 
     assert.equal(audit.rows[0].reviewReason, "late payment");
     assert.equal(audit.rows[0].bankId, response.bank_tran_id);
     assert.ok(!audit.rows[0].checkoutUrl);
+    const act = action => api("operator/appointments/" + a.id, doctor, { action }, "PATCH");
+    assert.equal((await act("present")).status, 204);
+    assert.equal((await act("start")).status, 409);
+    assert.equal((await visits.findOne({ _id: a.id })).status, "confirmed");
+    await visits.updateOne({ _id: a.id }, { $set: { startsAt: new Date(Date.now() + 15 * 60000) } });
+    for (const action of ["start", "complete"]) {
+      assert.equal((await api("operator/appointments/" + a.id, doctor, { action }, "PATCH")).status, 204);
+    }
+    for (const fee of [1000, 50000000]) {
+      const edge = await book(other, undefined, fee);
+      const invalid = fee === 1000 ? 999 : fee + 1;
+      for (const amount of [invalid, fee]) {
+        await slots.updateOne({ _id: edge.slotId }, { $set: { feeMinor: amount } });
+        await visits.updateOne({ _id: edge.id }, { $set: { feeMinor: amount } });
+        assert.equal((await api(edge.pay, other, billing)).status, amount === fee ? 201 : 400);
+      }
+      assert.equal(fields.total_amount, (fee / 100).toFixed(2));
+    }
+    console.log("PASS paid attendance and completion, booking and mocked checkout fee limits");
     console.log("PASS mocked failure, cancellation, retry, risk review, amount/currency mismatch, expiry, late IPN and earnings");
   } finally {
     globalThis.fetch = local;

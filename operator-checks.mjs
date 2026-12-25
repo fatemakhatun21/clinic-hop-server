@@ -33,8 +33,17 @@ export async function checkOperator({ db, base, operator, register, owner, other
   form.set("active", "true");
   await api(operator, profile, "PUT", form, 400);
   form.delete("active");
+  const { ensureAdminCollections } = await import("./src/admin/routes.js");
+  await ensureAdminCollections();
+  form.set("departmentSlug", "not-found");
+  await api(operator, profile, "PUT", form, 400);
+  form.set("departmentSlug", "cardiology");
+  form.set("specialization", "Neurology");
+  await api(operator, profile, "PUT", form, 400);
+  form.set("specialization", "Test");
   await api(operator, profile, "PUT", form);
   assert.equal((await api(operator, profile)).verified, false);
+  assert.equal((await api(operator, profile)).details.departmentSlug, "cardiology");
   await api(operator, "analytics/operator", "GET", null, 403);
 
   for (const actor of [operator, second]) {
@@ -88,6 +97,10 @@ export async function checkOperator({ db, base, operator, register, owner, other
   await visits.updateOne({ _id: insertedId }, { $set: { paymentRequired: false } });
   await act("start");
   await act("start", 409);
+  await visits.updateOne({ _id: insertedId }, { $set: { paymentStatus: "unpaid" } });
+  await act("complete", 409);
+  await api(operator, path + "/documents/notes", "PUT", { text: "Blocked", issue: true }, 409);
+  await visits.updateOne({ _id: insertedId }, { $unset: { paymentStatus: "" } });
   for (const type of ["prescription", "notes"]) {
     const suffix = "/documents/" + type;
     const draft = { text: "Test " + type, issue: false };

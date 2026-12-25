@@ -73,7 +73,13 @@ export async function checkAdmin({ db, base, register, operator, owner, other })
   const profiles = db.collection("operatorProfiles");
   await profiles.updateOne({ _id: operator.id }, { $set: { reviewStatus: "pending", submittedAt: new Date() } });
   await call(doctor, decision, 409);
-  await call(doctor, { ...decision, action: "approved", version: (await profiles.findOne({ _id: operator.id })).submittedAt }, 204);
+  const approval = { ...decision, action: "approved", version: (await profiles.findOne({ _id: operator.id })).submittedAt };
+  const outcomes = await Promise.all([call(doctor, approval, null), call(doctor, approval, null)]);
+  assert.deepEqual(outcomes.sort(), [204, 409]);
+  const refreshed = (await call("doctors?q=" + operator.id)).rows[0];
+  assert.equal(refreshed.reviewStatus, "approved");
+  assert.equal(refreshed.submittedAt, approval.version.toISOString());
+  assert.equal((await profiles.findOne({ _id: operator.id })).approved.departmentSlug, "cardiology");
   for (const action of ["disable", "enable"]) {
     await call(doctor, { action }, 204);
     assert.equal((await users.findOne({ _id: operator.id })).operatorVerified, action === "enable");

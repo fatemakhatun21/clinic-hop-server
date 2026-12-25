@@ -37,12 +37,18 @@ const account = { name: 1, email: 1, suspended: 1, role: 1, operatorVerified: 1 
 const reports = {
   users: {
     collection: "user", fields: { ...account, emailVerified: 1 },
+    joins: [
+      lookup("operatorProfiles", "_id", "profile", { reviewStatus: 1 }),
+      { $set: { reviewStatus: { $cond: [{ $eq: ["$role", "operator"] },
+        { $ifNull: [{ $first: "$profile.reviewStatus" }, "not submitted"] }, "$$REMOVE"] } } },
+      { $unset: "profile" },
+    ],
     search: ["name", "email"], statuses: ["active", "suspended"],
   },
   doctors: {
     collection: "operatorProfiles",
     fields: { submittedAt: 1, reviewStatus: 1, active: 1, "approved.clinic": 1,
-      "approved.specialization": 1, ...Object.fromEntries(["doctorName", "specialization", "experience",
+      "approved.specialization": 1, "approved.departmentSlug": 1, "application.departmentSlug": 1, ...Object.fromEntries(["doctorName", "specialization", "experience",
         "clinic", "licenseNumber", "qualifications", "location", "bio"].map(k => ["application." + k, 1])) },
     joins: [lookup("user", "_id", "account", account), { $unwind: "$account" }, { $match: { "account.role": "operator" } }],
     search: ["account.name", "account.email", "application.specialization", "approved.specialization"],

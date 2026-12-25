@@ -1,3 +1,4 @@
+import { resolveDepartment } from "../booking/departments.js";
 import express from "express";
 import sharp from "sharp";
 import { rateLimit } from "express-rate-limit";
@@ -13,7 +14,7 @@ export async function profile(req, res) {
   });
   const data = record?.application ?? record?.approved ?? {};
   res.json({
-    details: Object.fromEntries([...fields, "experience"].map(key => [key, data[key] ?? ""])),
+    details: Object.fromEntries([...fields, "experience", "departmentSlug"].map(key => [key, data[key] ?? ""])),
     reviewReason: record?.reviewStatus === "rejected" ? record.reviewReason : undefined,
     reviewStatus: record?.reviewStatus ?? "not submitted",
     verified: req.auth.operatorVerified && record?.active === true && !!record.approved?.clinic,
@@ -36,7 +37,7 @@ export const submitProfile = [
     try {
       if (!Buffer.isBuffer(req.body)) return res.sendStatus(415);
       const form = await new Response(req.body, { headers: { "Content-Type": req.get("content-type") } }).formData();
-      const allowed = [...fields, "experience", ...files];
+      const allowed = [...fields, "experience", "departmentSlug", ...files];
       if ([...form.keys()].some(key => !allowed.includes(key) || form.getAll(key).length !== 1)) return res.sendStatus(400);
       for (const field of fields) {
         const value = form.get(field)?.trim();
@@ -45,10 +46,18 @@ export const submitProfile = [
       }
       if (!/^\d{1,2}$/.test(form.get("experience")) || Number(form.get("experience")) > 80) return res.sendStatus(400);
       application.experience = Number(form.get("experience"));
+      if (form.has("departmentSlug")) {
+        const slug = form.get("departmentSlug");
+        if (typeof slug !== "string" || !slug.trim() || slug.length > 80) return res.sendStatus(400);
+        application.departmentSlug = slug;
+      }
       for (const field of files) application[field] = await scan(form.get(field));
     } catch {
       return res.sendStatus(400);
     }
+    const slug = await resolveDepartment(application);
+    if (slug === false) return res.sendStatus(400);
+    if (slug) application.departmentSlug = slug;
     const user = await db.collection("user").findOne({ _id: req.auth.userId }, { projection: { name: 1 } });
     application.doctorName = user.name;
     // Only admin review may replace approved or change active.

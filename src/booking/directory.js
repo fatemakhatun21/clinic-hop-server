@@ -1,3 +1,5 @@
+import { directoryMatch } from "./departments.js";
+import { feeRange } from "./fees.js";
 import { Router } from "express";
 import { ObjectId } from "mongodb";
 import { db } from "../config/db.js";
@@ -30,18 +32,18 @@ function parse(query) {
   }
   if (price.$gte > price.$lte) return;
   const match = {};
-  for (const [key, field] of [["name", "doctorName"], ["specialty", "specialization"], ["city", "location"]]) {
+  for (const [key, field] of [["name", "doctorName"], ["city", "location"]]) {
     if (query[key]) match["approved." + field] = new RegExp(literal(query[key].trim()), "i");
   }
   return { page: Number(page), sort, department, match, price };
 }
 
-function pipeline(match, price, detail, countOnly = false) {
+function pipeline(match, price, detail, { countOnly = false, summary = false } = {}) {
   const priced = Object.keys(price).length > 0;
   const stages = [
     { $match: { ...approved, ...match } },
     // Explicit allowlist excludes applications, credentials, account details and review metadata.
-    { $project: { name: "$approved.doctorName", specialty: "$approved.specialization",
+    { $project: { departmentSlug: "$approved.departmentSlug", name: "$approved.doctorName", specialty: "$approved.specialization",
       city: "$approved.location", clinic: "$approved.clinic", ...(detail && {
         bio: "$approved.bio", qualifications: "$approved.qualifications", experienceYears: "$approved.experience",
       }) } },
@@ -54,7 +56,7 @@ function pipeline(match, price, detail, countOnly = false) {
   stages.push({
     $lookup: { from: collection("slots"), localField: "_id", foreignField: "doctorId", as: "slots", pipeline: [
       { $match: { status: "available", startsAt: { $gt: new Date() }, appointmentId: { $exists: false },
-        updatedAt: { $type: "date" }, ...(priced && { feeMinor: price }) } },
+        updatedAt: { $type: "date" }, currency: "BDT", feeMinor: feeRange(price) } },
       { $lookup: { from: collection("appointments"), localField: "doctorId", foreignField: "doctorId", as: "blocked",
         let: { id: "$_id", start: "$startsAt", end: "$endsAt" }, pipeline: [
           { $match: { status: { $ne: "cancelled" }, $expr: { $or: [
@@ -65,11 +67,29 @@ function pipeline(match, price, detail, countOnly = false) {
           ] } } }, { $limit: 1 }, { $project: { _id: 1 } },
         ] } },
       { $match: { "blocked.0": { $exists: false } } },
-      { $sort: detail ? { startsAt: 1 } : { feeMinor: 1 } },
-      ...(detail ? [] : [{ $limit: 1 }]),
-      { $project: { _id: 0, id: "$_id", version: "$updatedAt", startsAt: 1, endsAt: 1, mode: 1, feeMinor: 1, currency: 1 } },
+      ...(summary ? [
+        // One row per consultation mode per eligible doctor, regardless of slot count.
+        { $group: { _id: "$mode", startsAt: { $min: "$startsAt" } } },
+      ] : [
+        { $sort: detail ? { startsAt: 1 } : { feeMinor: 1 } },
+        ...(detail ? [] : [{ $limit: 1 }]),
+        { $project: { _id: 0, id: "$_id", version: "$updatedAt", startsAt: 1, endsAt: 1, mode: 1, feeMinor: 1, currency: 1 } },
+      ]),
     ] },
   });
+  if (summary) return [
+    ...stages,
+    { $unwind: "$slots" },
+    { $facet: {
+      online: [
+        { $match: { "slots._id": "online" } },
+        { $sort: { "slots.startsAt": 1, _id: 1 } },
+        { $limit: 1 },
+        { $project: { _id: 0, doctorId: "$_id", specialty: 1, startsAt: "$slots.startsAt" } },
+      ],
+      inPerson: [{ $match: { "slots._id": "in_person" } }, { $count: "total" }],
+    } },
+  ];
   if (priced) stages.push({ $match: { "slots.0": { $exists: true } } });
   if (countOnly) return [...stages, { $count: "total" }];
 
@@ -98,27 +118,32 @@ directory.use((req, res, next) => {
 directory.get("/", async (req, res) => {
   const filters = parse(req.query);
   if (!filters) return res.sendStatus(400);
-  const { page, sort, department, match, price } = filters;
-  if (department) {
-    const entry = await db.collection("departments").findOne({ slug: department, active: true });
-    if (!entry) return res.sendStatus(400);
-    const names = [entry.name, entry.slug.replaceAll("-", " ")].map(literal);
-    match.$and = [{ "approved.specialization": new RegExp("^(?:" + names.join("|") + ")$", "i") }];
-  }
+  const { page, sort, department, price } = filters;
+  const match = await directoryMatch(filters.match, department, req.query.specialty);
+  if (!match) return res.sendStatus(400);
   await expireReservations();
   const stages = pipeline(match, price, false);
   const [doctors, counts] = await Promise.all([
     profiles.aggregate(stages).addStage({ $set: { sortName: { $toLower: "$name" } } })
       .sort({ ...sorts[sort], _id: 1 }).skip((page - 1) * 12).limit(12).project({ _id: 0, missingFee: 0, sortName: 0 }).toArray(),
-    profiles.aggregate(pipeline(match, price, false, true)).toArray(),
+    profiles.aggregate(pipeline(match, price, false, { countOnly: true })).toArray(),
   ]);
   res.json({ doctors, total: counts[0]?.total ?? 0, page });
+});
+
+directory.get("/availability", async (req, res) => {
+  if (Object.keys(req.query).length) return res.sendStatus(400);
+  await expireReservations();
+  const match = await directoryMatch({});
+  const [result] = await profiles.aggregate(pipeline(match, {}, false, { summary: true })).toArray();
+  res.json({ online: result.online[0] ?? null, inPersonCount: result.inPerson[0]?.total ?? 0 });
 });
 
 directory.get("/:id", async (req, res) => {
   if (!ObjectId.isValid(req.params.id) || Object.keys(req.query).length) return res.sendStatus(400);
   await expireReservations();
-  const [result] = await profiles.aggregate(pipeline({ _id: new ObjectId(req.params.id) }, {}, true)).toArray();
+  const match = await directoryMatch({ _id: new ObjectId(req.params.id) });
+  const [result] = await profiles.aggregate(pipeline(match, {}, true)).toArray();
   if (!result) return res.sendStatus(404);
   const { slots, _id, missingFee, ...doctor } = result;
   res.json({ doctor, slots });

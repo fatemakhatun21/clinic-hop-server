@@ -2,6 +2,8 @@ import { Router } from "express";
 import { ObjectId } from "mongodb";
 import { client, db } from "../config/db.js";
 
+import { validFee } from "../booking/fees.js";
+
 const slots = db.collection("slots");
 const appointments = db.collection("appointments");
 export const schedule = Router();
@@ -11,7 +13,7 @@ function parseSlot(body) {
   const { date, start, end, feeMinor, mode } = body;
   if (![date, start, end].every(value => typeof value === "string") || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
       ![start, end].every(value => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)) ||
-      !Number.isSafeInteger(feeMinor) || feeMinor < 1 || feeMinor > 100000000 ||
+      !validFee(feeMinor) ||
       !["online", "in_person"].includes(mode)) return;
   const day = new Date(date);
   if (!Number.isFinite(+day) || day.toISOString().slice(0, 10) !== date) return;

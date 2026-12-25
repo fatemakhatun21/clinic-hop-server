@@ -1,3 +1,4 @@
+import { validFee } from "../booking/fees.js";
 import { ObjectId } from "mongodb";
 import { randomBytes } from "node:crypto";
 import { client, db } from "../config/db.js";
@@ -43,7 +44,6 @@ export async function checkout(req, res) {
       !["address", "city", "postcode"].every(k => typeof billing[k] === "string" &&
         billing[k].trim() && billing[k].length <= 50 && !/[\x00-\x1f]/.test(billing[k])) ||
       !/^\d{4}$/.test(billing.postcode)) return res.sendStatus(400);
-  try { callbackOrigin(); } catch { return res.sendStatus(503); }
   const attempt = await atomic(async session => {
     const visit = await visits.findOne(req.ownedRecord, { session });
     if (!visit) return { code: 404 };
@@ -51,10 +51,12 @@ export async function checkout(req, res) {
     if (!patient) return { code: 409 };
     if (!await db.collection("session").findOne({ _id: req.sessionId, userId: patient._id,
       expiresAt: { $gt: new Date() } }, { session })) return { code: 401 };
-    if (!/^\+?\d{7,15}$/.test(patient.phone?.replace(/[ ()-]/g, "") ?? "") || patient.email.length > 50) {
-      return { code: 422 };
+    if (typeof patient.phone !== "string" || !/^\+?\d{7,15}$/.test(patient.phone.replace(/[ ()-]/g, ""))) {
+      return { code: 422, field: "phone" };
     }
-    if (!Number.isSafeInteger(visit.feeMinor) || visit.feeMinor < 1000 || visit.feeMinor > 50000000) return { code: 400 };
+    if (!patient.email || patient.email.length > 50) return { code: 422, field: "email" };
+    try { callbackOrigin(); } catch { return { code: 503 }; }
+    if (!validFee(visit.feeMinor)) return { code: 400 };
     const appointmentId = visit._id;
     const existing = await payments.findOne({ appointmentId, $or: [
       { status: { $in: ["pending", "paid"] } }, { reviewReason: { $exists: true } },
@@ -74,6 +76,7 @@ export async function checkout(req, res) {
     await payments.insertOne(payment, { session });
     return { payment, patient };
   });
+  if (attempt.field) return res.status(422).json({ field: attempt.field });
   if (attempt.code) return res.sendStatus(attempt.code);
   if (attempt.url) return res.json({ url: attempt.url });
   const { payment, patient } = attempt;
@@ -117,7 +120,7 @@ export async function reconcile(payment, validationId) {
     if (current.reviewReason && current.reviewReason !== "initialization uncertain") return current;
     const visit = await visits.findOne({ _id: current.appointmentId, patientId: current.patientId }, { session });
     if (current.status !== "pending" || !current._id.equals(visit?.paymentAttemptId) ||
-        visit.feeMinor !== current.amountMinor || current.expiresAt <= now ||
+        !validFee(current.amountMinor) || visit.feeMinor !== current.amountMinor || current.expiresAt <= now ||
         !await lockReservation(visit, session)) return review("late or ineligible payment");
     if (await payments.findOne({ appointmentId: current.appointmentId, _id: { $ne: current._id },
       $or: [{ status: "paid" }, { reviewReason: { $exists: true } }] }, { session })) return review("another payment requires review");

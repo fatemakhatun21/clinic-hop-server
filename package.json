@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node --watch --env-file-if-exists=.env src/server.js",
     "start": "node --env-file-if-exists=.env src/server.js",
-    "setup:admin": "node --env-file-if-exists=.env scripts/setup-admin.js"
+    "setup:admin": "node --env-file-if-exists=.env scripts/setup-admin.js",
+    "reset:admin-password": "node --env-file-if-exists=.env scripts/reset-admin-password.js"
   },
   "engines": {
     "node": ">=22.9.0"

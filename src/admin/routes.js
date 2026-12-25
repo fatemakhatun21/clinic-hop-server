@@ -2,6 +2,7 @@ import { Router } from "express";
 import { ObjectId } from "mongodb";
 import { client, db } from "../config/db.js";
 import { requireJwt, requireRole, roles } from "../middlewares/authorization.js";
+import { catalog as departmentCatalog, matchesName, resolveDepartment } from "../booking/departments.js";
 import { registerReports } from "./reports.js";
 
 export const admin = Router();
@@ -120,6 +121,9 @@ admin.patch("/doctors/:id", change("verification", async ({ body }, _id, session
     if (action === "approved") {
       check(record.application.license?.buffer && record.application.certificate?.buffer && record.application.clinic, 409);
       const { license, certificate, ...approved } = record.application;
+      const slug = await resolveDepartment(approved, session);
+      check(slug !== false, 409);
+      if (slug) approved.departmentSlug = slug;
       fields.approved = approved;
       fields.active = true;
     }
@@ -153,12 +157,18 @@ async function saveDepartment({ body }, _id, session, create) {
   const label = name.trim().normalize("NFKC").replace(/\s+/g, " ");
   const normalized = label.toLowerCase();
   const fields = { name: label, normalized, description: description.trim(), active };
+  const entries = await departmentCatalog(session);
+  check(!entries.some(entry => !entry._id.equals(_id) && matchesName(entry, label)), 409);
   if (create) {
     const slug = normalized.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
-    check(slug);
+    check(slug && slug.length <= 80 && !entries.some(entry => matchesName(entry, slug)), 409);
     await departments.insertOne({ _id, ...fields, slug, order: 6 }, { session });
   } else {
-    const result = await departments.updateOne({ _id }, { $set: fields }, { session });
+    const previous = entries.find(entry => entry._id.equals(_id));
+    check(previous, 404);
+    const update = { $set: fields };
+    if (previous.name !== label) update.$addToSet = { aliases: previous.name };
+    const result = await departments.updateOne({ _id }, update, { session });
     check(result.matchedCount, 404);
   }
   return { details: { name: label, active } };
