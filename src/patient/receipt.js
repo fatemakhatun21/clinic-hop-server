@@ -10,6 +10,10 @@ export function sendReceipt(res, payment) {
   pdf.pipe(res);
   pdf.fillColor("#006d65").font("Helvetica-Bold").fontSize(22).text("ClinicHop");
   pdf.moveDown(2).fillColor("#173541").fontSize(28).text("Payment receipt");
+  if (payment.provider === "sslcommerz-sandbox") {
+    pdf.moveDown().fontSize(12).text("SSLCommerz sandbox - test payment only");
+    pdf.text("Verified " + payment.verifiedAt.toUTCString());
+  }
   pdf.moveDown().fontSize(16).text("Paid   " + amount);
   for (const [label, value] of [
     ["Payment date", payment.paidAt.toUTCString()],

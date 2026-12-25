@@ -4,6 +4,8 @@ import { db } from "../config/db.js";
 import { requireJwt, requireRole } from "../middlewares/authorization.js";
 import { downloadDocument } from "../operator/visits.js";
 import { reserve, cancel } from "../booking/reservations.js";
+import { rateLimit } from "express-rate-limit";
+import { checkout, readPayment } from "../payments/service.js";
 import { sendReceipt } from "./receipt.js";
 
 export const patient = Router();
@@ -12,7 +14,7 @@ patient.use(requireJwt, requireRole("patient"));
 const visits = db.collection("appointments");
 const payments = db.collection("payments");
 const visitFields = { feeMinor: 1, currency: 1, paymentStatus: 1, holdExpiresAt: 1, cancellationReason: 1, "documents.prescription.issuedAt": 1, "documents.notes.issuedAt": 1, doctorName: 1, specialty: 1, clinic: 1, mode: 1, startsAt: 1, status: 1 };
-const paymentFields = { appointmentId: 1, transactionId: 1, createdAt: 1, paidAt: 1, currency: 1, amountMinor: 1, status: 1 };
+const paymentFields = { provider: 1, verifiedAt: 1, reviewReason: 1, appointmentId: 1, transactionId: 1, createdAt: 1, paidAt: 1, currency: 1, amountMinor: 1, status: 1 };
 const upcoming = () => ({ startsAt: { $gte: new Date() }, status: { $in: ["pending", "confirmed"] } });
 
 patient.get("/overview", async (req, res) => {
@@ -58,9 +60,14 @@ patient.get("/appointments/:id/documents/:type", downloadDocument);
 
 patient.patch("/appointments/:id/cancel", cancel);
 
+const paymentLimit = rateLimit({ windowMs: 60000, limit: 12, keyGenerator: req => String(req.auth.userId) });
+patient.post("/appointments/:id/checkout", paymentLimit, checkout);
+patient.get("/payments/:id", readPayment);
+patient.post("/payments/:id/verify", paymentLimit, readPayment);
+
 patient.get("/payments/:id/receipt", async (req, res) => {
   const payment = await payments.findOne({ ...req.ownedRecord, status: "paid" }, { projection: paymentFields });
-  if (!payment) return res.sendStatus(404);
+  if (!payment || (payment.provider && !(payment.verifiedAt instanceof Date))) return res.sendStatus(404);
   sendReceipt(res, payment);
 });
 

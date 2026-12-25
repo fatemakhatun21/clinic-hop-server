@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import { provider } from "../payments/gateway.js";
 import { client, db } from "../config/db.js";
 
 const slots = db.collection("slots");
@@ -33,7 +34,15 @@ async function release(filter, expired) {
     } });
     if (!visit) return 404;
     if (visit.status !== "pending" || (visit.paymentStatus && visit.paymentStatus !== "unpaid")) return 409;
-    if (await db.collection("payments").findOne({ appointmentId: visit._id,
+    const payments = db.collection("payments");
+    if (expired) {
+      // Close the local hold without asserting the outcome of a potentially late gateway charge.
+      await payments.updateMany({ appointmentId: visit._id, provider, status: "pending",
+        reviewReason: { $exists: false } }, { $set: { reviewReason: "expired awaiting reconciliation",
+        updatedAt: now }, $unset: { checkoutUrl: "" } }, { session });
+    }
+    if (await payments.findOne({ appointmentId: visit._id,
+      ...(expired && { $or: [{ provider: { $ne: provider } }, { status: "paid" }] }),
       status: { $in: ["pending", "paid"] } }, options(session))) return 409;
 
     if (visit.paymentRequired || visit.holdExpiresAt) {

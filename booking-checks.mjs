@@ -148,4 +148,6 @@ export async function checkBooking({ db, base, register }) {
   await api(detail, null, null, 404);
   await api(path, loser, next, 409);
   console.log("PASS overlapping patient visits, operator edit race and Admin suspension race");
+  const { checkPayments } = await import("./payment-checks.mjs");
+  await checkPayments({ db, base, patient, other, admin, register });
 }

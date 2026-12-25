@@ -59,7 +59,7 @@ const reports = {
   transactions: {
     collection: "payments",
     fields: { appointmentId: 1, transactionId: 1, amountMinor: 1, currency: 1, status: 1,
-      createdAt: 1, paidAt: 1, verifiedAt: 1 },
+      createdAt: 1, paidAt: 1, verifiedAt: 1, provider: 1, reviewReason: 1, bankId: 1, receivedMinor: 1, receivedCurrency: 1 },
     search: ["transactionId"], statuses: ["pending", "paid", "failed", "cancelled", "refunded"],
   },
 };
