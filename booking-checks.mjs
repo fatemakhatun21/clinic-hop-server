@@ -12,7 +12,7 @@ export async function checkBooking({ db, base, register }) {
   const slots = db.collection("slots");
   const profiles = db.collection("operatorProfiles");
   await users.updateOne({ _id: admin.id }, { $set: { role: "admin" } });
-  await users.updateOne({ _id: doctor.id }, { $set: { operatorVerified: true } });
+  await users.updateOne({ _id: doctor.id }, { $set: { operatorVerified: true, image: "https://i.ibb.co/test/profile.webp" } });
   const approved = { doctorName: "Directory 00", clinic: "Test clinic", specialization: "Neurology",
     location: "Dhaka", qualifications: "Test", licenseNumber: "PRIVATE" };
   const profile = { active: true, reviewStatus: "approved", approved };
@@ -42,6 +42,8 @@ export async function checkBooking({ db, base, register }) {
   const detail = "doctors/" + doctor.id;
   const directory = "doctors?name=Directory&specialty=neuro&department=neurology&city=dhaka";
   const first = await api(directory + "&sort=name-asc");
+  assert.equal(first.doctors[0].profileImage, "https://i.ibb.co/test/profile.webp");
+  assert.equal(first.doctors[1].profileImage, null);
   assert.equal(first.total, 13);
   assert.equal(first.doctors.length, 12);
   assert.equal(first.doctors[0].name, "Directory 00");
@@ -59,6 +61,7 @@ export async function checkBooking({ db, base, register }) {
     status: "available", feeMinor: 1000, currency: "BDT" });
   const original = await api(detail);
   assert.ok(!JSON.stringify(original).includes("PRIVATE"));
+  assert.equal(original.doctor.profileImage, first.doctors[0].profileImage);
   assert.equal(original.doctor.rating, null);
   assert.deepEqual(original.slots.map(s => s.mode), ["online", "in_person"]);
   const additional = await api("slots", doctor, { ...slot, mode: "in_person", start: "12:00", end: "12:30" }, 201);

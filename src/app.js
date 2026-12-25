@@ -1,3 +1,4 @@
+import { personalProfile } from "./personal-profile.js";
 import express from "express";
 import { toNodeHandler } from "better-auth/node";
 import { auth, origins } from "./config/auth.js";
@@ -35,6 +36,7 @@ app.use("/api/assistant", assistant);
 app.use(express.json());
 app.use("/api/doctors", directory);
 app.use("/api/patient", patient);
+app.use("/api/profile", requireJwt, requireRole(...roles), personalProfile);
 app.use("/api/admin", admin);
 app.get("/api/departments", publicDepartments);
 app.use("/api", operator);

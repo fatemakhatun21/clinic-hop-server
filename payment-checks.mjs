@@ -47,9 +47,10 @@ export async function checkPayments({ db, base, patient, other, admin, register 
       status: "available", startsAt: new Date(start), endsAt: new Date(start + 1800000), feeMinor,
       currency: "BDT", updatedAt: now };
     if (!reuse) await slots.insertOne(slot);
-    const res = await api("patient/appointments", who, { slotId: slot._id, version: slot.updatedAt, symptoms: "private intake" });
+    const res = await api("patient/appointments", who, { slotId: slot._id, version: slot.updatedAt, symptoms: "private intake", ...(sequence === 1 ? { history: "" } : {}) });
     assert.equal(res.status, 201);
     const id = new ObjectId((await res.json())._id);
+    assert.equal((await db.collection("appointments").findOne({ _id: id })).sharedHistory, "");
     const path = "patient/appointments/" + id;
     return { id, slotId: slot._id, path, pay: path + "/checkout" };
   }

@@ -1,3 +1,4 @@
+import { personalProfile } from "../personal-profile.js";
 import { Router } from "express";
 import { ObjectId } from "mongodb";
 import { db } from "../config/db.js";
@@ -71,34 +72,7 @@ patient.get("/payments/:id/receipt", async (req, res) => {
   sendReceipt(res, payment);
 });
 
-const profileFields = { name: 1, email: 1, image: 1, phone: 1, bio: 1 };
-patient.get("/profile", async (req, res) => {
-  const user = await db.collection("user").findOne({ _id: req.auth.userId }, { projection: profileFields });
-  if (!user) return res.sendStatus(404);
-  res.json(user);
-});
-
-patient.patch("/profile", async (req, res) => {
-  const body = req.body;
-  if (!body || typeof body !== "object" || Array.isArray(body) || !Object.keys(body).length ||
-      Object.entries(body).some(([key, value]) => !["name", "phone", "bio", "image"].includes(key) || typeof value !== "string")) {
-    return res.sendStatus(400);
-  }
-  const changes = Object.fromEntries(Object.entries(body).map(([key, value]) => [key, value.trim()]));
-  const { name, phone, bio, image } = changes;
-  if ((name !== undefined && (!name || name.length > 100)) || bio?.length > 500 ||
-      (phone && (!/^\+?[\d ()-]{7,24}$/.test(phone) || !/^\d{7,15}$/.test(phone.replace(/\D/g, "")))) ||
-      (image !== undefined && (image.length > 500 || !/^https:\/\/i\.ibb\.co\/[\w./-]+$/.test(image)))) {
-    return res.sendStatus(400);
-  }
-  const user = await db.collection("user").findOneAndUpdate(
-    { _id: req.auth.userId, role: "patient", suspended: { $ne: true } },
-    { $set: { ...changes, updatedAt: new Date() } },
-    { projection: profileFields, returnDocument: "after" },
-  );
-  if (!user) return res.sendStatus(403);
-  res.json(user);
-});
+patient.use("/profile", personalProfile);
 
 patient.use((err, req, res, next) => {
   if (res.headersSent) return next(err);

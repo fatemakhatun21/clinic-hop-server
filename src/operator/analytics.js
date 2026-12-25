@@ -7,6 +7,7 @@ export async function analytics(req, res) {
     { $match: { doctorId } },
     { $project: { patientId: 1, startsAt: 1, status: 1 } },
     { $facet: {
+      lifetime: [{ $count: "total" }],
       revenue: [
         { $lookup: { from: db.collection("payments").collectionName, localField: "_id",
           foreignField: "appointmentId", as: "payment" } },
@@ -40,6 +41,6 @@ export async function analytics(req, res) {
       ],
     } },
   ]).toArray();
-  res.json({ revenue: summary.revenue, monthly: summary.monthly,
+  res.json({ totalAppointments: summary.lifetime[0]?.total ?? 0, revenue: summary.revenue, monthly: summary.monthly,
     rating: summary.ratings[0] ?? { average: null, count: 0 }, open: summary.queue[0]?.total ?? 0 });
 }

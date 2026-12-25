@@ -48,7 +48,7 @@ function pipeline(match, price, detail, { countOnly = false, summary = false } =
         bio: "$approved.bio", qualifications: "$approved.qualifications", experienceYears: "$approved.experience",
       }) } },
     { $lookup: { from: collection("user"), localField: "_id", foreignField: "_id", as: "account",
-      pipeline: [{ $match: eligible }, { $project: { _id: 1 } }] } },
+      pipeline: [{ $match: eligible }, { $project: { _id: 1, image: 1 } }] } },
     { $match: { "account.0": { $exists: true } } },
   ];
   if (countOnly && !priced) return [...stages, { $count: "total" }];
@@ -102,6 +102,15 @@ function pipeline(match, price, detail, { countOnly = false, summary = false } =
       { $match: { $expr: { $eq: ["$patientId", "$review.patientId"] } } },
       { $group: { _id: null, average: { $avg: "$review.rating" }, count: { $sum: 1 } } },
     ] } },
+    // Only publish hosted profile photos, never credentials or arbitrary account URLs.
+    { $set: { profileImage: { $let: {
+      vars: { image: { $first: "$account.image" } },
+      in: { $cond: [
+        { $regexMatch: { input: { $cond: [{ $eq: [{ $type: "$$image" }, "string"] }, "$$image", ""] },
+          regex: /^https:\/\/i\.ibb\.co\/[\w./-]+$/ } },
+        "$$image", null,
+      ] },
+    } } } },
     { $set: { id: "$_id", verified: true, feeMinor: { $min: "$slots.feeMinor" },
       missingFee: { $eq: [{ $size: "$slots" }, 0] },
       rating: { $ifNull: [{ $first: "$ratings.average" }, null] },

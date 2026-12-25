@@ -132,6 +132,7 @@ export async function checkOperator({ db, base, operator, register, owner, other
   }
   await db.collection("reviews").insertOne({ appointmentId: insertedId, patientId: owner.id, rating: 4 });
   const stats = await api(operator, "analytics/operator");
+  assert.equal(stats.totalAppointments, await visits.countDocuments({ doctorId: operator.id }));
   assert.deepEqual(stats.revenue, [{ currency: "BDT", amountMinor: 75000 }]);
   assert.deepEqual(stats.rating, { average: 4, count: 1 });
   assert.equal(stats.monthly[0].count, 2);

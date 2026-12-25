@@ -8,6 +8,25 @@ export async function checkAdmin({ db, base, register, operator, owner, other })
   const actor = await register("patient");
   await users.updateOne({ _id: actor.id }, { $set: { role: "admin" } });
 
+  const professionalProfiles = db.collection("operatorProfiles");
+  const before = await professionalProfiles.findOne({ _id: operator.id });
+  assert.equal((await fetch(base + "profile")).status, 401);
+  for (const account of [actor, operator]) {
+    const headers = { Authorization: "Bearer " + account.token, "Content-Type": "application/json" };
+    const patch = body => fetch(base + "profile", { headers, method: "PATCH", body: JSON.stringify(body) });
+    for (const body of [{ role: "admin" }, { email: "other@example.org" }, { doctorName: "Change" }, { _id: owner.id }]) {
+      assert.equal((await patch(body)).status, 400);
+    }
+    const bio = "Personal " + account.id;
+    assert.equal((await patch({ bio })).status, 200);
+    const saved = await (await fetch(base + "profile", { headers })).json();
+    assert.equal(saved.bio, bio);
+    assert.equal(saved._id, String(account.id));
+    assert.equal((await fetch(base + "patient/profile", { headers })).status, 403);
+  }
+  assert.deepEqual(await professionalProfiles.findOne({ _id: operator.id }), before);
+  console.log("PASS admin and operator personal profile ownership and professional isolation");
+
   async function call(path, body, status = 200, account = actor, method = body ? "PATCH" : "GET") {
     const res = await fetch(base + "admin/" + path, {
       method, body: JSON.stringify(body),
