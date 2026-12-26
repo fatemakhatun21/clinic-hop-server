@@ -13,10 +13,13 @@ export async function checkAssistant({ base, patient, other, doctor, db }) {
   const previous = { ...process.env };
   Object.assign(process.env, { AI_DEMO_ENABLED: "false", AI_DEMO_REGION: "BD",
     AI_DEMO_BD_ADULT_IDS: String(patient.id), GEMINI_API_KEY: "test-only", GEMINI_MODEL: "gemini-3.1-flash-lite" });
-  globalThis.fetch = async () => {
+  let interactive = false;
+  let sent;
+  globalThis.fetch = async (url, options) => {
     calls++;
+    sent = JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
     return Response.json({ candidates: [{ finishReason: "STOP", content: {
-      role: "model", parts: [{ text: '{"first":1,"second":0}' }],
+      role: "model", parts: [{ text: interactive ? '{"first":1,"second":0,"next":0}' : '{"first":1,"second":0}' }],
     } }] });
   };
   try {
@@ -41,7 +44,35 @@ export async function checkAssistant({ base, patient, other, doctor, db }) {
     assert.equal(reply.department, "neurology");
     assert.equal((await request(patient, payload)).status, 429);
     assert.equal(calls, 1);
-    const directory = async () => (await (await local(base + "doctors?department=" + reply.department + "&name=Directory%2000")).json()).doctors;
+    interactive = true;
+    process.env.AI_DEMO_ENABLED = "false";
+    process.env.AI_GUIDE_GEMINI_IDS = String(other.id);
+    const remote = (who, body) => local(base + "assistant/guide/" + (body ? "chat" : "catalog"), {
+      method: body ? "POST" : "GET", body: body && JSON.stringify(body),
+      headers: { Authorization: "Bearer " + who.token, "Content-Type": "application/json", "X-Forwarded-For": "192.0.2.1" },
+    });
+    assert.equal((await (await remote(patient)).json()).gemini, false);
+    assert.equal((await (await remote(other)).json()).gemini, true);
+    const turn = { ...payload, previous: ["prepare"] };
+    assert.equal((await remote(other, { ...turn, previous: ["private sentinel"] })).status, 400);
+    assert.equal((await remote(other, { ...turn, history: "private sentinel" })).status, 400);
+    assert.equal(calls, 1);
+    const response = await remote(other, turn);
+    assert.equal(response.status, 200);
+    const first = await response.json();
+    assert.equal(first.model, "gemini");
+    assert.equal(first.next, "clues");
+    assert.equal(first.department, "neurology");
+    assert.equal(sent.previousQuestions.length, 1);
+    assert.ok(!JSON.stringify(sent).includes(String(other.id)));
+    assert.ok(!JSON.stringify(sent).includes("private sentinel"));
+    const follow = await remote(other, { ...turn, topic: first.next, previous: ["prepare", "department"] });
+    assert.equal(follow.status, 200);
+    assert.equal(sent.previousQuestions.length, 2);
+    assert.match((await follow.json()).text, /মাথাব্যথা/);
+    console.log("PASS Render proxy, patient allowlist, fictional follow-ups and bounded Gemini context");
+    const directory = async () => (await (await local(base + "doctors?department=" + reply.department + "&minFee=10&sort=rating-desc")).json()).doctors;
+    assert.equal((await directory()).length, 1);
     assert.equal((await directory())[0].id, String(doctor.id));
     await db.collection("user").updateOne({ _id: doctor.id }, { $set: { suspended: true } });
     assert.equal((await directory()).length, 0);
@@ -49,7 +80,7 @@ export async function checkAssistant({ base, patient, other, doctor, db }) {
     console.log("PASS evaluator gate, prompt injection rejection, rate limiting, Bengali lesson and live department filtering");
   } finally {
     globalThis.fetch = local;
-    for (const key of ["AI_DEMO_ENABLED", "AI_DEMO_REGION", "AI_DEMO_BD_ADULT_IDS", "GEMINI_API_KEY", "GEMINI_MODEL"]) {
+    for (const key of ["AI_GUIDE_GEMINI_IDS", "AI_DEMO_ENABLED", "AI_DEMO_REGION", "AI_DEMO_BD_ADULT_IDS", "GEMINI_API_KEY", "GEMINI_MODEL"]) {
       if (previous[key] === undefined) delete process.env[key];
       else process.env[key] = previous[key];
     }

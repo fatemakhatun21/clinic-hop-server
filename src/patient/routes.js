@@ -36,6 +36,15 @@ async function list(req, res, collection, filter, projection, sort) {
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return res.sendStatus(400);
   const items = await collection.find({ patientId: req.auth.userId, ...filter }, { projection })
     .sort(sort).skip((page - 1) * 10).limit(11).toArray();
+  if (collection === visits) {
+    const completed = items.filter(item => item.status === "completed");
+    if (completed.length) {
+      const reviews = await db.collection("reviews").find({
+        patientId: req.auth.userId, appointmentId: { $in: completed.map(item => item._id) },
+      }, { projection: { appointmentId: 1, rating: 1 } }).toArray();
+      for (const item of completed) item.rating = reviews.find(r => r.appointmentId.equals(item._id))?.rating;
+    }
+  }
   res.json({ items: items.slice(0, 10), hasMore: items.length > 10 });
 }
 
@@ -60,6 +69,24 @@ patient.param("id", (req, res, next, value) => {
 patient.get("/appointments/:id/documents/:type", downloadDocument);
 
 patient.patch("/appointments/:id/cancel", cancel);
+
+patient.post("/appointments/:id/review", async (req, res) => {
+  const { rating, comment, publish } = req.body ?? {};
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5 || typeof comment !== "string" ||
+      comment.length > 400 || typeof publish !== "boolean" || Object.keys(req.body).length !== 3 ||
+      (publish && (!comment.trim() || /@|https?:|\d{5}/i.test(comment)))) return res.sendStatus(400);
+  const visit = await visits.findOne(req.ownedRecord, { projection: { status: 1 } });
+  if (!visit) return res.sendStatus(404);
+  if (visit.status !== "completed") return res.sendStatus(409);
+  try {
+    await db.collection("reviews").insertOne({ appointmentId: visit._id, patientId: req.auth.userId,
+      rating, comment: comment.trim(), publish, createdAt: new Date() });
+    res.status(201).json({ rating });
+  } catch (error) {
+    if (error.code === 11000) return res.sendStatus(409);
+    throw error;
+  }
+});
 
 const paymentLimit = rateLimit({ windowMs: 60000, limit: 12, keyGenerator: req => String(req.auth.userId) });
 patient.post("/appointments/:id/checkout", paymentLimit, checkout);

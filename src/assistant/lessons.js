@@ -35,15 +35,43 @@ export const scenarios = {
 };
 
 export const topics = {
+  clues: pair("Which details matter in this example?", "এই উদাহরণে কোন তথ্যগুলো গুরুত্বপূর্ণ?"),
+  prepare: pair("What could the character ask at a visit?", "সাক্ষাতে কাল্পনিক চরিত্রটি কী জিজ্ঞাসা করতে পারে?"),
   department: pair("What does this department cover?", "এই বিভাগে কী নিয়ে কাজ করা হয়?"),
   profiles: pair("How do I compare specialist profiles?", "বিশেষজ্ঞদের প্রোফাইল কীভাবে তুলনা করব?"),
   slots: pair("How do appointment times and fees work?", "অ্যাপয়েন্টমেন্টের সময় ও ফি কীভাবে দেখব?"),
 };
 
+const clues = {
+  skin: [
+    pair("The character could note whether the itch affects one area or several.", "চরিত্রটি দেখতে পারে চুলকানি একটি অংশে নাকি একাধিক অংশে হচ্ছে।"),
+    pair("A clinician might ask about a visible rash or changes in skin texture.", "চিকিৎসক ফুসকুড়ি বা ত্বকের গঠনের পরিবর্তন সম্পর্কে জানতে চাইতে পারেন।"),
+    pair("It helps to describe how often itching returns and whether it disrupts sleep.", "কতবার চুলকানি হয় এবং ঘুমে ব্যাঘাত ঘটে কি না তা জানানো সহায়ক।"),
+  ],
+  joints: [
+    pair("The character could describe which movements feel restricted.", "কোন নড়াচড়ায় অসুবিধা হয় চরিত্রটি তা বর্ণনা করতে পারে।"),
+    pair("A clinician might ask whether stiffness followed an injury or appeared gradually.", "আঘাতের পর নাকি ধীরে ধীরে হাঁটু শক্ত হয়েছে তা চিকিৎসক জানতে চাইতে পারেন।"),
+    pair("Swelling and changes in the ability to walk are useful details to mention.", "ফোলা এবং হাঁটতে পারার পরিবর্তন সম্পর্কে জানানো সহায়ক।"),
+  ],
+  nerves: [
+    pair("The character could describe when each headache started and how long it lasted.", "প্রতিবার মাথাব্যথা কখন শুরু হয়েছে ও কতক্ষণ ছিল তা চরিত্রটি বলতে পারে।"),
+    pair("A clinician might ask about changes in the frequency or intensity of headaches.", "মাথাব্যথার তীব্রতা বা কত ঘন ঘন হচ্ছে তার পরিবর্তন সম্পর্কে চিকিৎসক জানতে চাইতে পারেন।"),
+    pair("The story does not establish a cause. Other symptoms and timing give a clinician more context.", "গল্প থেকে কারণ জানা যায় না। অন্য উপসর্গ ও সময় সম্পর্কে জানলে চিকিৎসক আরও তথ্য পান।"),
+  ],
+};
+
 const cards = {
+  prepare: [
+    pair("The character could describe when the change started and ask what a clinician would need to know.",
+      "চরিত্রটি কখন পরিবর্তন শুরু হয়েছে তা জানিয়ে চিকিৎসকের আর কী তথ্য দরকার তা জিজ্ঞাসা করতে পারে।"),
+    pair("They could ask what changes would call for urgent help. This exercise cannot decide urgency.",
+      "কোন পরিবর্তনে জরুরি সাহায্য লাগবে তা জিজ্ঞাসা করা যায়। এই অনুশীলন জরুরি অবস্থা নির্ধারণ করে না।"),
+    pair("They could ask which department fits the situation and how to arrange follow-up.",
+      "কোন বিভাগ উপযুক্ত এবং পরে কীভাবে যোগাযোগ করতে হবে তা জিজ্ঞাসা করা যায়।"),
+  ],
   profiles: [
-    pair("Each profile lists the specialist’s approved qualifications and clinic details.",
-      "প্রতিটি প্রোফাইলে বিশেষজ্ঞের অনুমোদিত যোগ্যতা ও ক্লিনিকের তথ্য দেখানো হয়।"),
+    pair("Demo profiles list sample qualifications and clinic details. Approval does not verify a medical licence.",
+        "ডেমো প্রোফাইলে নমুনা যোগ্যতা ও ক্লিনিকের তথ্য আছে। অনুমোদন চিকিৎসার লাইসেন্স যাচাই করে না।"),
     pair("A rating comes from reviews linked to completed visits. A missing rating is not a score of zero.",
       "সম্পন্ন সাক্ষাতের পর দেওয়া পর্যালোচনা থেকে রেটিং আসে। রেটিং না থাকা মানে শূন্য নয়।"),
     pair("Open a profile to compare experience, location and available consultation modes.",
@@ -61,7 +89,7 @@ const cards = {
 
 export function lesson(scenario, topic, locale) {
   const item = scenarios[scenario];
-  const choices = topic === "department" ? [item.example,
+  const choices = topic === "clues" ? clues[scenario] : topic === "department" ? [item.example,
     pair("The department link opens a filtered directory of verified specialists.",
       "বিভাগের লিংক খুললে যাচাইকৃত বিশেষজ্ঞদের নির্দিষ্ট তালিকা দেখা যায়।"),
     pair("This example teaches navigation. A qualified professional can address real health questions.",

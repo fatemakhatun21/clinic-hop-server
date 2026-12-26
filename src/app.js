@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { community } from "./community.js";
 import { personalProfile } from "./personal-profile.js";
 import express from "express";
 import { toNodeHandler } from "better-auth/node";
@@ -51,6 +52,7 @@ app.post("/api/registration/photo", registrationPhoto(origins));
 
 app.use("/api/payments/sslcommerz", callbacks);
 app.use("/api/assistant", assistant);
+app.use("/api", community);
 app.use(express.json());
 app.use("/api/doctors", directory);
 app.use("/api/patient", patient);

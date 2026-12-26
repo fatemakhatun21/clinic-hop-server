@@ -105,6 +105,28 @@ try {
   const unpaid = (await payments.insertOne({ ...transaction, transactionId: randomUUID(), status: "pending" })).insertedId;
 
   const overview = await request(owner, "overview");
+  const post = (path, body, who = owner) => fetch(base + path, { method: "POST",
+    headers: { origin, "Content-Type": "application/json", Authorization: "Bearer " + who.token },
+    body: JSON.stringify(body) });
+  const review = { rating: 3, comment: "Private test feedback", publish: false };
+  assert.equal((await post("patient/appointments/" + ids[0] + "/review", review)).status, 409);
+  assert.equal((await post("patient/appointments/" + ids[2] + "/review", review)).status, 201);
+  assert.equal((await request(owner, "appointments?view=completed")).items[0].rating, 3);
+  const feed = await (await fetch(base + "feedback")).json();
+  assert.deepEqual(feed, { completed: 1, ratings: 1, satisfaction: 0, reviews: [] });
+
+  const ticket = { name: "Test user", email: "test@example.org", subject: "Test booking", message: "Test ticket body" };
+  assert.equal((await post("support", { ...ticket, status: "closed" })).status, 400);
+  const receipt = await post("support", ticket);
+  assert.equal(receipt.status, 201);
+  assert.deepEqual(Object.keys(await receipt.json()), ["ticket"]);
+  assert.equal((await fetch(base + "support")).status, 401);
+  assert.equal((await fetch(base + "support", { headers: { Authorization: "Bearer " + owner.token } })).status, 403);
+  const guide = { topic: "prepare", scenario: "skin", locale: "en", accepted: true };
+  assert.equal((await post("assistant/guide/chat", guide, operator)).status, 403);
+  assert.equal((await post("assistant/guide/chat", { ...guide, symptoms: "private" })).status, 400);
+  assert.equal((await post("assistant/guide/chat", guide)).status, 200);
+  console.log("PASS private feedback, ticket validation, ticket privacy and guided lesson boundaries");
   assert.deepEqual([overview.scheduled, overview.completed, overview.paid], [2, 1, 1]);
   assert.equal("privateNotes" in overview.next, false);
   assert.equal("gatewayData" in overview.recent, false);

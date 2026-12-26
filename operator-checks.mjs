@@ -130,7 +130,21 @@ export async function checkOperator({ db, base, operator, register, owner, other
   for (const extra of [{ verifiedAt: new Date() }, {}, { verifiedAt: new Date(), patientId: other.id }]) {
     await db.collection("payments").insertOne({ ...transaction, ...extra, transactionId: randomUUID() });
   }
-  await db.collection("reviews").insertOne({ appointmentId: insertedId, patientId: owner.id, rating: 4 });
+  const reviewPath = "patient/appointments/" + insertedId + "/review";
+  const review = { rating: 4, comment: "Test booking feedback", publish: true };
+  await api(null, reviewPath, "POST", review, 401);
+  await api(operator, reviewPath, "POST", review, 403);
+  await api(other, reviewPath, "POST", review, 404);
+  await api(owner, reviewPath, "POST", { ...review, rating: 6 }, 400);
+  await api(owner, reviewPath, "POST", { ...review, comment: "test@example.org" }, 400);
+  const responses = await Promise.all([1, 2].map(() => api(owner, reviewPath, "POST", review, null)));
+  assert.deepEqual(responses.sort(), [201, 409]);
+  const feedback = await api(null, "feedback");
+  assert.deepEqual(feedback.reviews, [{ quote: review.comment, rating: 4 }]);
+  assert.equal(feedback.completed, await visits.countDocuments({ status: "completed" }));
+  assert.equal(feedback.satisfaction, 50);
+  assert.equal(feedback.ratings, 2);
+  console.log("PASS review ownership, uniqueness, public consent, ratings and feedback aggregation");
   const stats = await api(operator, "analytics/operator");
   assert.equal(stats.totalAppointments, await visits.countDocuments({ doctorId: operator.id }));
   assert.deepEqual(stats.revenue, [{ currency: "BDT", amountMinor: 75000 }]);
