@@ -1,7 +1,7 @@
 // Run only inside the isolated integration suite. Provider network calls are intercepted.
 import assert from "node:assert/strict";
 
-export async function checkAssistant({ base, patient, other, doctor, db }) {
+export async function checkAssistant({ base, patient, other, doctor, db, register }) {
   const local = globalThis.fetch;
   let calls = 0;
   const payload = { scenario: "nerves", topic: "department", locale: "bn", accepted: true };
@@ -11,6 +11,8 @@ export async function checkAssistant({ base, patient, other, doctor, db }) {
       headers: { "Content-Type": "application/json", Authorization: who ? "Bearer " + who.token : "", ...headers },
     });
   const previous = { ...process.env };
+  const ordinary = await register("patient");
+  delete process.env.GROQ_API_KEY;
   Object.assign(process.env, { AI_DEMO_ENABLED: "false", AI_DEMO_REGION: "BD",
     AI_DEMO_BD_ADULT_IDS: String(patient.id), GEMINI_API_KEY: "test-only", GEMINI_MODEL: "gemini-3.1-flash-lite" });
   let interactive = false;
@@ -71,7 +73,33 @@ export async function checkAssistant({ base, patient, other, doctor, db }) {
     assert.equal(sent.previousQuestions.length, 2);
     assert.match((await follow.json()).text, /মাথাব্যথা/);
     console.log("PASS Render proxy, patient allowlist, fictional follow-ups and bounded Gemini context");
-    const directory = async () => (await (await local(base + "doctors?department=" + reply.department + "&minFee=10&sort=rating-desc")).json()).doctors;
+    process.env.GROQ_API_KEY = "test-only";
+    const catalogInfo = await (await remote(ordinary)).json();
+    assert.equal(catalogInfo.education, true);
+    assert.equal(catalogInfo.gemini, false);
+    const inputs = [];
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, "https://api.groq.com/openai/v1/responses");
+      inputs.push(JSON.parse(JSON.parse(options.body).input));
+      const text = JSON.stringify({ kind: "education", text: "স্নায়ুবিজ্ঞান মস্তিষ্ক ও স্নায়ু নিয়ে আলোচনা করে।", department: "neurology" });
+      return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text }] }] });
+    };
+    const ask = (who, body) => local(base + "assistant/guide/questions", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Forwarded-For": "192.0.2.1",
+        Authorization: who ? "Bearer " + who.token : "" }, body: JSON.stringify(body),
+    });
+    const question = { accepted: true, scenario: "nerves", question: "স্নায়ুবিজ্ঞান কী?", previous: [], locale: "bn" };
+    assert.equal((await ask(null, question)).status, 401);
+    assert.equal((await ask(doctor, question)).status, 403);
+    assert.equal((await ask(ordinary, question)).status, 200);
+    const followUp = await ask(ordinary, { ...question, previous: [question.question], question: "কোন বিভাগ এটি নিয়ে কাজ করে?" });
+    assert.equal(followUp.status, 200);
+    assert.deepEqual(inputs[1].previousQuestions, [question.question]);
+    assert.ok(!JSON.stringify(inputs).includes(String(ordinary.id)));
+    const match = await followUp.json();
+    assert.equal(match.department, "neurology");
+    console.log("PASS ordinary patient chat, role boundary, Bengali context, Groq-only routing");
+    const directory = async () => (await (await local(base + "doctors?department=" + match.department + "&minFee=10&sort=rating-desc")).json()).doctors;
     assert.equal((await directory()).length, 1);
     assert.equal((await directory())[0].id, String(doctor.id));
     await db.collection("user").updateOne({ _id: doctor.id }, { $set: { suspended: true } });
@@ -80,7 +108,7 @@ export async function checkAssistant({ base, patient, other, doctor, db }) {
     console.log("PASS evaluator gate, prompt injection rejection, rate limiting, Bengali lesson and live department filtering");
   } finally {
     globalThis.fetch = local;
-    for (const key of ["AI_GUIDE_GEMINI_IDS", "AI_DEMO_ENABLED", "AI_DEMO_REGION", "AI_DEMO_BD_ADULT_IDS", "GEMINI_API_KEY", "GEMINI_MODEL"]) {
+    for (const key of ["GROQ_API_KEY", "AI_GUIDE_GEMINI_IDS", "AI_DEMO_ENABLED", "AI_DEMO_REGION", "AI_DEMO_BD_ADULT_IDS", "GEMINI_API_KEY", "GEMINI_MODEL"]) {
       if (previous[key] === undefined) delete process.env[key];
       else process.env[key] = previous[key];
     }

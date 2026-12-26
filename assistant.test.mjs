@@ -3,6 +3,46 @@ import assert from "node:assert/strict";
 import { answer, parseChoice } from "./src/assistant/gemini.js";
 import { lesson, scenarios, topics } from "./src/assistant/lessons.js";
 import { guide } from "./src/assistant/guide.js";
+import { educate } from "./src/assistant/education.js";
+
+test("patient education isolates typed questions, blocks sensitive input and rejects unsafe or invalid output", async t => {
+  const previousKey = process.env.GROQ_API_KEY;
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = previousKey;
+  });
+  const body = { question: "What does dermatology cover?", previous: [], accepted: true, locale: "en", scenario: "general" };
+  delete process.env.GROQ_API_KEY;
+  assert.equal((await educate(body)).status, 503);
+  process.env.GROQ_API_KEY = "test-only";
+  const calls = [];
+  let reply = { kind: "education", text: "Dermatology concerns skin, hair and nails.", department: "dermatology" };
+  const stub = t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls.push({ url, payload: JSON.parse(options.body) });
+    return Response.json({ status: "completed", output: [{ type: "message",
+      content: [{ type: "output_text", text: JSON.stringify(reply) }] }] });
+  });
+  for (const change of [{ accepted: false }, { previous: ["a","b","c"] }, { scenario: "__proto__" },
+    { question: "" }, { extra: "data" }, { question: "a".repeat(361) }]) {
+    assert.equal((await educate({ ...body, ...change })).status, 400);
+  }
+  for (const question of ["My history", "test@example.com", "আমার মাথা ব্যথা", "017 1234 5678"]) {
+    assert.equal((await educate({ ...body, question })).kind, "decline");
+  }
+  assert.equal((await educate({ ...body, question: "I can't breathe" })).kind, "emergency");
+  assert.equal(calls.length, 0);
+  assert.equal((await educate(body)).department, "dermatology");
+  assert.equal(calls[0].url, "https://api.groq.com/openai/v1/responses");
+  assert.equal(calls[0].payload.model, "openai/gpt-oss-20b");
+  assert.equal(calls[0].payload.store, false);
+  assert.doesNotMatch(JSON.stringify(calls[0]), /test-only/);
+  reply = { ...reply, text: "You have a rash. Take 500 mg." };
+  assert.equal((await educate(body)).kind, "decline");
+  reply = { ...reply, department: "unlisted" };
+  assert.equal((await educate(body)).status, 502);
+  stub.mock.mockImplementation(async () => Response.json({}, { status: 429 }));
+  assert.equal((await educate(body)).status, 429);
+});
 
 test("patient guide bounds model output and discloses authored fallback", async t => {
   const input = { scenario: "skin", locale: "en", topic: "prepare", history: "private sentinel" };
@@ -80,7 +120,7 @@ test("Fixed SDK payload and bilingual lessons never include caller data", async 
 test("Quota, timeout, API errors, malformed responses and disabled models fail closed", async t => {
   process.env.GEMINI_API_KEY = "test-only-key";
   process.env.GEMINI_MODEL = "gemini-3.1-flash-lite";
-  const input = { scenario: "skin", topic: "slots", locale: "en" };
+  const input = { scenario: "skin", topic: "clues", locale: "en" };
   let status;
   t.mock.method(globalThis, "fetch", async () => Response.json(
     status === 200 ? { candidates: [] } : { error: { code: status, message: "private error detail" } }, { status }));

@@ -38,7 +38,7 @@ export async function checkBooking({ db, base, register }) {
   const { id } = await api("slots", doctor, slot, 201);
   await api("slots", doctor, { ...slot, start: "10:30", end: "11:00", mode: "in_person", feeMinor: 80000 }, 201);
   const { checkAssistant } = await import("./assistant-checks.mjs");
-  await checkAssistant({ base, patient, other, doctor, db });
+  await checkAssistant({ base, patient, other, doctor, db, register });
   const detail = "doctors/" + doctor.id;
   const directory = "doctors?name=Directory&specialty=neuro&department=neurology&city=dhaka";
   const first = await api(directory + "&sort=name-asc");

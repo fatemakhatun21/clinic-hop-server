@@ -38,8 +38,6 @@ export const topics = {
   clues: pair("Which details matter in this example?", "এই উদাহরণে কোন তথ্যগুলো গুরুত্বপূর্ণ?"),
   prepare: pair("What could the character ask at a visit?", "সাক্ষাতে কাল্পনিক চরিত্রটি কী জিজ্ঞাসা করতে পারে?"),
   department: pair("What does this department cover?", "এই বিভাগে কী নিয়ে কাজ করা হয়?"),
-  profiles: pair("How do I compare specialist profiles?", "বিশেষজ্ঞদের প্রোফাইল কীভাবে তুলনা করব?"),
-  slots: pair("How do appointment times and fees work?", "অ্যাপয়েন্টমেন্টের সময় ও ফি কীভাবে দেখব?"),
 };
 
 const clues = {
@@ -69,31 +67,15 @@ const cards = {
     pair("They could ask which department fits the situation and how to arrange follow-up.",
       "কোন বিভাগ উপযুক্ত এবং পরে কীভাবে যোগাযোগ করতে হবে তা জিজ্ঞাসা করা যায়।"),
   ],
-  profiles: [
-    pair("Demo profiles list sample qualifications and clinic details. Approval does not verify a medical licence.",
-        "ডেমো প্রোফাইলে নমুনা যোগ্যতা ও ক্লিনিকের তথ্য আছে। অনুমোদন চিকিৎসার লাইসেন্স যাচাই করে না।"),
-    pair("A rating comes from reviews linked to completed visits. A missing rating is not a score of zero.",
-      "সম্পন্ন সাক্ষাতের পর দেওয়া পর্যালোচনা থেকে রেটিং আসে। রেটিং না থাকা মানে শূন্য নয়।"),
-    pair("Open a profile to compare experience, location and available consultation modes.",
-      "অভিজ্ঞতা, অবস্থান ও পরামর্শের ধরন তুলনা করতে প্রোফাইল খুলুন।"),
-  ],
-  slots: [
-    pair("ClinicHop displays appointment times in Dhaka time. A time shown now can be taken before booking.",
-      "ক্লিনিকহপে ঢাকার সময় দেখানো হয়। বুকিংয়ের আগে অন্য কেউ সময়টি নিয়ে নিতে পারেন।"),
-    pair("A starting fee is the lowest matching slot fee. Each slot shows its own price in BDT.",
-      "শুরুর ফি হলো মিলে যাওয়া স্লটগুলোর মধ্যে সর্বনিম্ন ফি। প্রতিটি স্লটের নিজস্ব ফি টাকায় দেখানো হয়।"),
-    pair("The profile lists online and in-person options when the specialist has published available times.",
-      "বিশেষজ্ঞ সময় প্রকাশ করলে প্রোফাইলে উপলব্ধ অনলাইন ও সরাসরি সাক্ষাতের স্লট দেখা যায়।"),
-  ],
 };
 
 export function lesson(scenario, topic, locale) {
   const item = scenarios[scenario];
   const choices = topic === "clues" ? clues[scenario] : topic === "department" ? [item.example,
-    pair("The department link opens a filtered directory of verified specialists.",
-      "বিভাগের লিংক খুললে যাচাইকৃত বিশেষজ্ঞদের নির্দিষ্ট তালিকা দেখা যায়।"),
-    pair("This example teaches navigation. A qualified professional can address real health questions.",
-      "এই উদাহরণটি ডিরেক্টরি ব্যবহার শেখায়। বাস্তব স্বাস্থ্যসমস্যা নিয়ে যোগ্য চিকিৎসকের সঙ্গে কথা বলুন।"),
+    pair("Different specialties can overlap. The example illustrates one area of medicine.",
+      "একাধিক বিভাগের কাজ মিলতে পারে। উদাহরণটি চিকিৎসার একটি ক্ষেত্র দেখায়।"),
+    pair("This is a fictional case. A qualified professional can address real health questions.",
+      "এটি একটি কাল্পনিক উদাহরণ। বাস্তব স্বাস্থ্যসমস্যা নিয়ে যোগ্য চিকিৎসকের সঙ্গে কথা বলুন।"),
   ] : cards[topic];
   return { scenario: item.story[locale], question: topics[topic][locale],
     choices: choices.map(choice => choice[locale]), intro: topic === "department" ? item.scope[locale] : "" };

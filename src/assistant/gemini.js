@@ -27,8 +27,9 @@ export async function answer({ scenario, topic, locale, previous = [] }, interac
   const { scenario: story, question, choices, intro } = lesson(scenario, topic, locale);
   // Rebuild the entire conversation from authored strings, never client text.
   const context = interactive ? previous.map(id => topics[id][locale]) : [];
-  const next = Object.keys(topics).filter(id => id !== topic && !previous.includes(id));
-  if (!next.length) next.push(...Object.keys(topics).filter(id => id !== topic));
+  const available = Object.keys(topics).filter(id => id !== topic);
+  const next = available.filter(id => !previous.includes(id));
+  if (!next.length) next.push(...available);
   const prompt = { story, question, choices };
   if (interactive) {
     prompt.previousQuestions = context;

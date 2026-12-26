@@ -4,6 +4,7 @@ import { requireJwt, requireRole, roles } from "../middlewares/authorization.js"
 import { scenarios, topics } from "./lessons.js";
 import { answer } from "./gemini.js";
 import { guide } from "./guide.js";
+import { configured, educate } from "./education.js";
 
 export const assistant = express.Router();
 
@@ -25,7 +26,7 @@ function remoteDemo(req) {
 }
 
 const catalog = (req, res) => res.json({
-  ...(req.path === "/guide/catalog" && { gemini: remoteDemo(req) }),
+  ...(req.path === "/guide/catalog" && { education: configured(), gemini: !configured() && remoteDemo(req) }),
   scenarios: Object.entries(scenarios).map(([id, { title, story, department }]) => ({ id, title, story, department })),
   topics: Object.entries(topics).map(([id, label]) => ({ id, label })),
 });
@@ -50,6 +51,11 @@ function validate(req, res, next) {
 assistant.use("/guide", requireRole("patient"), (req, res, next) =>
   Object.keys(req.query).length ? res.sendStatus(400) : next());
 assistant.get("/guide/catalog", catalog);
+assistant.post("/guide/questions", perUser, budget, express.json({ limit: "5kb", inflate: false }), async (req, res) => {
+  const { status, ...result } = await educate(req.body);
+  if (status !== 200) return res.sendStatus(status);
+  res.json(result);
+});
 assistant.post("/guide/chat", parse, perUser, budget, validate, async (req, res) => {
   if (remoteDemo(req)) {
     const result = await answer(req.body, true);
