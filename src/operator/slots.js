@@ -27,7 +27,10 @@ schedule.get("/", async (req, res) => {
   const rows = await slots.find({ doctorId: req.auth.userId, endsAt: { $gt: new Date() } }, {
     projection: { startsAt: 1, endsAt: 1, mode: 1, feeMinor: 1, clinic: 1, status: 1 },
   }).sort({ startsAt: 1 }).toArray();
-  res.json(rows);
+  // A slot can still be in the schedule until its end but cannot be booked after its start.
+  const now = new Date();
+  res.json(rows.map(row => row.status === "available" && row.startsAt <= now
+    ? { ...row, status: "expired" } : row));
 });
 
 async function changeSlot(req, res) {

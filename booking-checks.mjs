@@ -59,6 +59,14 @@ export async function checkBooking({ db, base, register }) {
   await slots.insertOne({ doctorId: doctor.id, doctorName: approved.doctorName, clinic: approved.clinic,
     startsAt: past, endsAt: new Date(+past + 1800000), updatedAt: past, mode: "online",
     status: "available", feeMinor: 1000, currency: "BDT" });
+  const started = await slots.insertOne({ doctorId: doctor.id, doctorName: approved.doctorName, clinic: approved.clinic,
+    startsAt: new Date(Date.now() - 60000), endsAt: new Date(Date.now() + 600000), updatedAt: past,
+    mode: "in_person", status: "available", feeMinor: 1000, currency: "BDT" });
+  const startedId = String(started.insertedId);
+  assert.equal((await api("slots", doctor)).find(row => row._id === startedId).status, "expired");
+  await api("patient/appointments", patient, { slotId: startedId, version: past.toISOString(), symptoms: "Test" }, 409);
+  assert.equal((await slots.findOne({ _id: started.insertedId })).status, "available");
+  console.log("PASS expired slot display, booking denial and unchanged stored state");
   const original = await api(detail);
   assert.ok(!JSON.stringify(original).includes("PRIVATE"));
   assert.equal(original.doctor.profileImage, first.doctors[0].profileImage);
