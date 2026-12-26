@@ -29,6 +29,19 @@ export const authOptions = {
   plugins: [accessTokens],
   baseURL: process.env.BETTER_AUTH_URL,
   trustedOrigins: origins,
+
+  advanced: {
+    ...(process.env.BETTER_AUTH_URL?.startsWith("https://")
+      ? {
+          useSecureCookies: true,
+          defaultCookieAttributes: {
+            sameSite: "none",
+            secure: true,
+            httpOnly: true,
+          },
+        }
+      : {}),
+  },
   socialProviders: {
     google: {
       clientId: process.env.GOOGLE_CLIENT_ID,
