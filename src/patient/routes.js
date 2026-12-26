@@ -7,6 +7,7 @@ import { downloadDocument } from "../operator/visits.js";
 import { reserve, cancel } from "../booking/reservations.js";
 import { rateLimit } from "express-rate-limit";
 import { checkout, readPayment } from "../payments/service.js";
+import { withAppointments } from "../payments/presentation.js";
 import { sendReceipt } from "./receipt.js";
 
 export const patient = Router();
@@ -28,7 +29,8 @@ patient.get("/overview", async (req, res) => {
     payments.countDocuments({ patientId, status: "paid" }),
     payments.findOne({ patientId }, { sort: { createdAt: -1 }, projection: paymentFields }),
   ]);
-  res.json({ next, scheduled, completed, paid, recent });
+  const [latest] = await withAppointments(recent ? [recent] : [], patientId);
+  res.json({ next, scheduled, completed, paid, recent: latest ?? null });
 });
 
 async function list(req, res, collection, filter, projection, sort) {
@@ -45,7 +47,9 @@ async function list(req, res, collection, filter, projection, sort) {
       for (const item of completed) item.rating = reviews.find(r => r.appointmentId.equals(item._id))?.rating;
     }
   }
-  res.json({ items: items.slice(0, 10), hasMore: items.length > 10 });
+  const pageItems = items.slice(0, 10);
+  res.json({ items: collection === payments ? await withAppointments(pageItems, req.auth.userId) : pageItems,
+    hasMore: items.length > 10 });
 }
 
 patient.post("/appointments", reserve);
@@ -95,8 +99,9 @@ patient.post("/payments/:id/verify", paymentLimit, readPayment);
 
 patient.get("/payments/:id/receipt", async (req, res) => {
   const payment = await payments.findOne({ ...req.ownedRecord, status: "paid" }, { projection: paymentFields });
-  if (!payment || (payment.provider && !(payment.verifiedAt instanceof Date))) return res.sendStatus(404);
-  sendReceipt(res, payment);
+  if (!payment || payment.reviewReason || (payment.provider && !(payment.verifiedAt instanceof Date))) return res.sendStatus(404);
+  const [receipt] = await withAppointments([payment], req.auth.userId);
+  sendReceipt(res, receipt, req.auth.userId);
 });
 
 patient.use("/profile", personalProfile);

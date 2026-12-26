@@ -1,3 +1,4 @@
+import { withAppointments } from "./presentation.js";
 import { validFee } from "../booking/fees.js";
 import { ObjectId } from "mongodb";
 import { randomBytes } from "node:crypto";
@@ -139,5 +140,8 @@ export async function readPayment(req, res) {
   if (req.method === "POST" && payment.status === "pending") {
     try { await reconcile(payment); } catch { return res.sendStatus(503); }
   }
-  res.json(await payments.findOne(filter, { projection: project }));
+  const latest = await payments.findOne(filter, { projection: project });
+  if (!latest) return res.sendStatus(404);
+  const [result] = await withAppointments([latest], req.auth.userId);
+  res.json(result);
 }

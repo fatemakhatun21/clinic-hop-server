@@ -7,9 +7,8 @@ export async function checkAdmin({ db, base, register, operator, owner, other })
   const users = db.collection("user");
   const actor = await register("patient");
   await users.updateOne({ _id: actor.id }, { $set: { role: "admin" } });
-  const inbox = await fetch(base + "support", { headers: { Authorization: "Bearer " + actor.token } });
-  assert.equal(inbox.status, 200);
-  assert.equal((await inbox.json()).items[0].subject, "Test booking");
+  const { checkSupport } = await import("./support-checks.mjs");
+  await checkSupport({ actor, db, register, base });
 
   const professionalProfiles = db.collection("operatorProfiles");
   const before = await professionalProfiles.findOne({ _id: operator.id });

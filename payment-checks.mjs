@@ -93,6 +93,12 @@ export async function checkPayments({ db, base, patient, other, admin, register 
     assert.match(replies[1].headers.get("location"), /payment\/success/);
     assert.equal((await slots.findOne({ _id: a.slotId })).status, "booked");
     assert.equal((await visits.findOne({ _id: a.id })).status, "confirmed");
+    const paidRecord = await (await api(detail, patient)).json();
+    assert.equal(paidRecord.status, "paid");
+    assert.ok(paidRecord.verifiedAt);
+    assert.equal(paidRecord.appointment.status, "confirmed");
+    assert.equal(paidRecord.appointment.clinic, approved.clinic);
+    assert.doesNotMatch(JSON.stringify(paidRecord), /private intake|symptomLogs|sharedHistory|patientId|bankId|validationId|documents/);
     assert.equal((await api(detail + "/receipt", patient)).headers.get("content-type"), "application/pdf");
     assert.equal((await api(detail + "/receipt", other)).status, 404);
     assert.equal((await api(a.pay, patient, billing)).status, 409);
