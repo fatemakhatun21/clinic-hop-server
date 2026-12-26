@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { ObjectId } from "mongodb";
 import { db } from "../config/db.js";
+import { sendClinicalPdf } from "./clinical-pdf.js";
 
 const visits = db.collection("appointments");
 export const queue = Router();
@@ -116,13 +117,12 @@ export async function downloadDocument(req, res) {
   const visit = await visits.findOne({
     _id: new ObjectId(id), [owner]: req.auth.userId, status: { $in: ["in_progress", "completed"] },
     ["documents." + type + ".issuedAt"]: { $type: "date" },
-  }, { projection: { doctorName: 1, startsAt: 1, ["documents." + type]: 1 } });
+  }, { projection: { doctorName: 1, specialty: 1, clinic: 1, mode: 1, patientId: 1, startsAt: 1,
+    ["documents." + type + ".text"]: 1, ["documents." + type + ".issuedAt"]: 1 } });
   if (!visit) return res.sendStatus(404);
-  const doc = visit.documents[type];
+  const patient = visit.patientId && await db.collection("user").findOne(
+    { _id: visit.patientId }, { projection: { name: 1, _id: 0 } });
   res.set("Access-Control-Expose-Headers", "Content-Disposition");
-  res.attachment("ClinicHop-" + type + "-" + id + ".txt").type("text/plain").send([
-    type === "notes" ? "ClinicHop consultation notes" : "ClinicHop prescription",
-    "Appointment " + id, "Consultation " + visit.startsAt.toUTCString(),
-    "Clinician " + visit.doctorName, "Issued " + doc.issuedAt.toUTCString(), "", doc.text,
-  ].join("\n"));
+  res.set("Cache-Control", "private, no-store");
+  sendClinicalPdf(res, visit, type, patient?.name);
 }
