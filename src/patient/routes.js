@@ -9,9 +9,13 @@ import { rateLimit } from "express-rate-limit";
 import { checkout, readPayment } from "../payments/service.js";
 import { withAppointments } from "../payments/presentation.js";
 import { sendReceipt } from "./receipt.js";
+import { requireIndividual } from "../clinical-access.js";
+import { clinicalFields, patientRecord } from "../operator/medical-records.js";
 
 export const patient = Router();
 patient.use(requireJwt, requireRole("patient"));
+// Payment results and receipts also carry appointment metadata.
+patient.use(["/overview", "/appointments", "/history", "/payments"], requireIndividual);
 
 const visits = db.collection("appointments");
 const payments = db.collection("payments");
@@ -53,6 +57,19 @@ async function list(req, res, collection, filter, projection, sort) {
 }
 
 patient.post("/appointments", reserve);
+
+patient.get("/history", async (req, res) => {
+  const page = Number(req.query.page ?? 1);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return res.sendStatus(400);
+  const issued = { $type: "date" };
+  const records = await visits.find({ patientId: req.auth.userId, $or: [
+    { status: "completed" },
+    { status: "in_progress", "documents.prescription.issuedAt": issued },
+    { status: "in_progress", "documents.notes.issuedAt": issued },
+  ] }, { projection: { ...clinicalFields, doctorId: 1, doctorName: 1, specialty: 1, mode: 1,
+    clinic: 1, startsAt: 1, status: 1 } }).sort({ startsAt: -1, _id: -1 }).skip((page - 1) * 10).limit(11).toArray();
+  res.json({ items: records.slice(0, 10).map(patientRecord), hasMore: records.length > 10 });
+});
 
 patient.get("/appointments", (req, res) => {
   const view = req.query.view ?? "all";

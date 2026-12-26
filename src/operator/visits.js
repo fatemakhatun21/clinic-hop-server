@@ -2,6 +2,7 @@ import { Router } from "express";
 import { ObjectId } from "mongodb";
 import { db } from "../config/db.js";
 import { sendClinicalPdf } from "./clinical-pdf.js";
+import { amend, recommend, reusablePrescription, clinicalFields, versions } from "./medical-records.js";
 
 const visits = db.collection("appointments");
 export const queue = Router();
@@ -34,12 +35,18 @@ queue.param("id", (req, res, next, value) => {
 queue.get("/:id", async (req, res) => {
   const visit = await visits.findOne({ ...req.assigned, status: { $in: [...open, "completed"] } }, {
     projection: { sharedHistory: 1, "symptomLogs.text": 1, "symptomLogs.recordedAt": 1,
-      "documents.notes.text": 1, "documents.notes.issuedAt": 1,
-      "documents.prescription.text": 1, "documents.prescription.issuedAt": 1 },
+      ...clinicalFields, documentRevisions: 1 },
   });
   if (!visit) return res.sendStatus(404);
+  visit.prescriptions = versions(visit);
+  delete visit.prescriptionAmendments;
+  if (visit.prescriptions.length) delete visit.documents.prescription;
   res.json(visit);
 });
+
+queue.post("/:id/amendments", amend);
+queue.post("/:id/follow-up", recommend);
+queue.get("/:id/previous-prescription", reusablePrescription);
 
 // Apply the eligibility test to the write itself, including completion and document changes.
 const careEligible = { $or: [
@@ -47,9 +54,9 @@ const careEligible = { $or: [
   { paymentStatus: "paid", status: { $in: ["confirmed", "in_progress"] } },
 ] };
 
-async function update(req, res, conditions, changes) {
+async function update(req, res, conditions, changes, extra = {}) {
   const result = await visits.updateOne({ ...req.assigned, ...careEligible, ...conditions }, {
-    $set: { ...changes, updatedAt: new Date() },
+    ...extra, $set: { ...changes, updatedAt: new Date() },
   });
   if (result.matchedCount) return res.sendStatus(204);
   const owned = await visits.findOne(req.assigned, { projection: { _id: 1 } });
@@ -85,27 +92,34 @@ queue.patch("/:id", async (req, res) => {
   res.sendStatus(400);
 });
 
+function revisionGuard(type, revision) {
+  const key = "documentRevisions." + type;
+  return { [key]: revision === 0 ? { $exists: false } : revision };
+}
+
 queue.put("/:id/documents/:type", async (req, res) => {
   const { type } = req.params;
-  const { text, issue } = req.body ?? {};
+  const { text, issue, revision } = req.body ?? {};
   if (!types.includes(type) || typeof issue !== "boolean" || typeof text !== "string" ||
-      !text.trim() || text.length > 5000 || Object.keys(req.body).length !== 2) return res.sendStatus(400);
+      !text.trim() || text.length > 5000 || Object.keys(req.body).length !== 3 ||
+      !Number.isSafeInteger(revision) || revision < 0) return res.sendStatus(400);
   const path = "documents." + type;
   const document = { text: text.trim(), authorId: req.auth.userId, updatedAt: new Date() };
   if (issue) document.issuedAt = new Date();
-  return update(req, res, { status: "in_progress", [path + ".issuedAt"]: { $exists: false } },
-    { [path]: document });
+  return update(req, res, { status: "in_progress", ...revisionGuard(type, revision),
+    [path + ".issuedAt"]: { $exists: false } },
+    { [path]: document }, { $inc: { ["documentRevisions." + type]: 1 } });
 });
 
 queue.delete("/:id/documents/:type", async (req, res) => {
   const { type } = req.params;
-  if (!types.includes(type)) return res.sendStatus(400);
+  const revision = req.body?.revision;
+  if (!types.includes(type) || !Number.isSafeInteger(revision) || revision < 0) return res.sendStatus(400);
   const path = "documents." + type;
-  const result = await visits.updateOne({
-    ...req.assigned, ...careEligible, status: "in_progress",
+  return update(req, res, {
+    ...revisionGuard(type, revision), status: "in_progress",
     [path]: { $exists: true }, [path + ".issuedAt"]: { $exists: false },
-  }, { $unset: { [path]: "" }, $set: { updatedAt: new Date() } });
-  res.sendStatus(result.modifiedCount ? 204 : 404);
+  }, {}, { $unset: { [path]: "" }, $inc: { ["documentRevisions." + type]: 1 } });
 });
 
 queue.get("/:id/documents/:type", downloadDocument);
@@ -114,12 +128,22 @@ export async function downloadDocument(req, res) {
   const { id, type } = req.params;
   if (!ObjectId.isValid(id) || !types.includes(type)) return res.sendStatus(400);
   const owner = req.auth.role === "patient" ? "patientId" : "doctorId";
+  const requested = req.query?.version;
+  if (requested !== undefined && (type !== "prescription" || typeof requested !== "string" ||
+      !/^[1-9]\d{0,8}$/.test(requested))) return res.sendStatus(400);
   const visit = await visits.findOne({
     _id: new ObjectId(id), [owner]: req.auth.userId, status: { $in: ["in_progress", "completed"] },
     ["documents." + type + ".issuedAt"]: { $type: "date" },
   }, { projection: { doctorName: 1, specialty: 1, clinic: 1, mode: 1, patientId: 1, startsAt: 1,
+    ...(type === "prescription" && { prescriptionAmendments: 1 }),
     ["documents." + type + ".text"]: 1, ["documents." + type + ".issuedAt"]: 1 } });
   if (!visit) return res.sendStatus(404);
+  if (type === "prescription") {
+    const all = versions(visit);
+    const selected = requested ? all[Number(requested) - 1] : all.at(-1);
+    if (!selected) return res.sendStatus(404);
+    visit.documents.prescription = { ...selected, current: selected.version === all.length };
+  }
   const patient = visit.patientId && await db.collection("user").findOne(
     { _id: visit.patientId }, { projection: { name: 1, _id: 0 } });
   res.set("Access-Control-Expose-Headers", "Content-Disposition");

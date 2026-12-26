@@ -15,7 +15,12 @@ export async function checkOperator({ db, base, operator, register, owner, other
     if (expected === null) return res.status;
     assert.equal(res.status, expected, method + " " + path + " returned " + res.status);
     if (!res.ok || res.status === 204) return;
-    if (res.headers.has("content-disposition")) return res.text();
+    if (res.headers.has("content-disposition")) {
+      assert.match(res.headers.get("content-type"), /^application\/pdf/);
+      const bytes = Buffer.from(await res.arrayBuffer());
+      assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
+      return res.headers.get("content-disposition");
+    }
     return res.json();
   }
 
@@ -99,26 +104,65 @@ export async function checkOperator({ db, base, operator, register, owner, other
   await act("start", 409);
   await visits.updateOne({ _id: insertedId }, { $set: { paymentStatus: "unpaid" } });
   await act("complete", 409);
-  await api(operator, path + "/documents/notes", "PUT", { text: "Blocked", issue: true }, 409);
+  await api(operator, path + "/documents/notes", "PUT", { text: "Blocked", issue: true, revision: 0 }, 409);
   await visits.updateOne({ _id: insertedId }, { $unset: { paymentStatus: "" } });
   for (const type of ["prescription", "notes"]) {
     const suffix = "/documents/" + type;
-    const draft = { text: "Test " + type, issue: false };
+    const draft = { text: "Test " + type, issue: false, revision: 0 };
     await api(second, path + suffix, "PUT", draft, 404);
     await api(operator, path + suffix, "PUT", draft, 204);
     await api(owner, patient + suffix, "GET", null, 404);
     await act("complete", 409);
-    await api(second, path + suffix, "DELETE", null, 404);
-    await api(operator, path + suffix, "DELETE", null, 204);
-    await api(operator, path + suffix, "PUT", { ...draft, issue: true }, 204);
+    assert.ok(!JSON.stringify(await api(owner, "patient/history")).includes(draft.text));
+    await api(second, path + suffix, "DELETE", { revision: 1 }, 404);
+    await api(operator, path + suffix, "DELETE", { revision: 1 }, 204);
     await api(operator, path + suffix, "PUT", draft, 409);
-    await api(operator, path + suffix, "DELETE", null, 404);
+    await api(operator, path + suffix, "PUT", { ...draft, issue: true, revision: 2 }, 204);
+    await api(operator, path + suffix, "PUT", draft, 409);
+    await api(operator, path + suffix, "DELETE", { revision: 3 }, 409);
     await api(other, patient + suffix, "GET", null, 404);
     await api(second, path + suffix, "GET", null, 404);
-    assert.ok((await api(operator, path + suffix)).includes(draft.text));
-    assert.ok((await api(owner, patient + suffix)).includes(draft.text));
+    assert.match(await api(operator, path + suffix), /\.pdf/);
+    assert.match(await api(owner, patient + suffix), /\.pdf/);
   }
   await act("complete");
+  const amend = path + "/amendments";
+  const edit = { version: 1, text: "পরীক্ষা 2", reason: "Synthetic correction" };
+  await api(second, amend, "POST", edit, 404);
+  await api(owner, amend, "POST", edit, 403);
+  await api(operator, amend, "POST", { ...edit, reason: " " }, 400);
+  const amendments = await Promise.all([1, 2].map(() => api(operator, amend, "POST", edit, null)));
+  assert.deepEqual(amendments.sort(), [204, 409]);
+  const stored = await visits.findOne({ _id: insertedId });
+  assert.ok(stored.prescriptionAmendments[0].authorId.equals(operator.id));
+  assert.equal(stored.documents.prescription.text, "Test prescription");
+  const history = await api(owner, "patient/history");
+  const row = history.items.find(item => item._id === String(insertedId));
+  assert.deepEqual(row.prescriptions.map(v => v.text), ["Test prescription", edit.text]);
+  assert.equal(row.notes.text, "Test notes");
+  assert.ok(!JSON.stringify(history).includes("authorId"));
+  assert.ok(!JSON.stringify(await api(other, "patient/history")).includes(edit.text));
+  const pdf = patient + "/documents/prescription";
+  assert.match(await api(owner, pdf + "?version=1"), /-v1\.pdf/);
+  assert.match(await api(owner, pdf), /-v2\.pdf/);
+  await api(other, pdf + "?version=2", "GET", null, 404);
+  await api(owner, pdf + "?version=3", "GET", null, 404);
+  await api(operator, amend, "POST", { ...edit, version: 2, text: "Test v3" }, 204);
+  assert.match(await api(owner, pdf + "?version=2"), /-v2\.pdf/);
+  assert.match(await api(owner, pdf), /-v3\.pdf/);
+  await api(operator, amend, "POST", { ...edit, version: 2, text: "Stale revision" }, 409);
+  const shared = process.env.SUPPORT_SHARED_USER_IDS;
+  process.env.SUPPORT_SHARED_USER_IDS = [operator.id, owner.id].join(",");
+  await api(operator, queue, "GET", null, 403);
+  await api(operator, amend, "POST", edit, 403);
+  await api(owner, "patient/history", "GET", null, 403);
+  await api(owner, pdf, "GET", null, 403);
+  await api(owner, "patient/payments", "GET", null, 403);
+  await api(owner, "patient/appointments", "GET", null, 403);
+  process.env.SUPPORT_SHARED_USER_IDS = "invalid";
+  await api(owner, "patient/history", "GET", null, 403);
+  process.env.SUPPORT_SHARED_USER_IDS = shared;
+  console.log("PASS prescription race, immutable versions, patient history, PDFs and shared account denial");
   await act("present", 409);
   const confirmed = await visits.insertOne({ ...visit, status: "confirmed", attendance: "present" });
   await api(operator, queue + "/" + confirmed.insertedId, "PATCH", { action: "start" }, 204);

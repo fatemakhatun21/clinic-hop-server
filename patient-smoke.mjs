@@ -9,6 +9,7 @@ const testName = "test_" + randomUUID().replaceAll("-", "");
 const origin = "http://localhost:3000";
 Object.assign(process.env, {
   CLIENT_URL: origin,
+  SUPPORT_SHARED_USER_IDS: String(new ObjectId()),
   BETTER_AUTH_URL: "http://localhost:5000", BETTER_AUTH_SECRET: randomUUID(),
   GOOGLE_CLIENT_ID: "test", GOOGLE_CLIENT_SECRET: "test",
 });

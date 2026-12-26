@@ -64,7 +64,7 @@ test("only assigned operators and owning patients can download issued clinical P
   assert.ok(await checkPdf(res, `ClinicHop-notes-${_id}.pdf`) > 1);
   visit.status = "completed";
   prescription.issuedAt = new Date();
-  assert.equal(await checkPdf(await get("operator", doctorId, "prescription"), `ClinicHop-prescription-${_id}.pdf`), 1);
+  assert.equal(await checkPdf(await get("operator", doctorId, "prescription"), `ClinicHop-prescription-${_id}-v1.pdf`), 1);
 });
 
 test("shared renderer keeps legacy receipts on one A4 page", async () => {

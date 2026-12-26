@@ -3,6 +3,7 @@ import { validFee } from "./fees.js";
 import { ObjectId } from "mongodb";
 import { provider } from "../payments/gateway.js";
 import { client, db } from "../config/db.js";
+import { individualAccount } from "../clinical-access.js";
 
 const slots = db.collection("slots");
 const visits = db.collection("appointments");
@@ -94,12 +95,13 @@ export async function startExpiry() {
 }
 
 export async function reserve(req, res) {
-  const { slotId, version, symptoms, history = "" } = req.body ?? {};
+  const { slotId, version, symptoms, history = "", followUpOf } = req.body ?? {};
   if (typeof slotId !== "string" || !ObjectId.isValid(slotId) ||
       typeof version !== "string" || !Number.isFinite(Date.parse(version)) ||
       typeof symptoms !== "string" || !symptoms.trim() || symptoms.length > 1500 ||
       typeof history !== "string" || history.length > 2000 ||
-      Object.keys(req.body).some(k => !["slotId", "version", "symptoms", "history"].includes(k))) {
+      (followUpOf !== undefined && (typeof followUpOf !== "string" || !ObjectId.isValid(followUpOf))) ||
+      Object.keys(req.body).some(k => !["slotId", "version", "symptoms", "history", "followUpOf"].includes(k))) {
     return res.sendStatus(400);
   }
   await expireReservations();
@@ -110,6 +112,10 @@ export async function reserve(req, res) {
     if (!validFee(slot.feeMinor) || slot.currency !== "BDT" || slot.status !== "available" || slot.appointmentId || slot.startsAt <= new Date() ||
         slot.updatedAt?.toISOString() !== version) return 409;
     const { doctorId, startsAt, endsAt, feeMinor, currency, mode } = slot;
+    if (!individualAccount(doctorId)) return 403;
+    const source = followUpOf && new ObjectId(followUpOf);
+    if (source && !await visits.findOne({ _id: source, patientId, doctorId, status: "completed",
+      "followUp.recommendedAt": { $type: "date" }, startsAt: { $lt: startsAt } }, options(session))) return 404;
 
     // Serialize with scheduling, verification, role changes and other bookings by this patient.
     const profile = await db.collection("operatorProfiles").findOneAndUpdate(
@@ -137,6 +143,7 @@ export async function reserve(req, res) {
     const { doctorName, specialization, clinic } = profile.approved;
     const summary = { _id, status: "pending", paymentStatus: "unpaid", holdExpiresAt, feeMinor, currency };
     await visits.insertOne({ ...summary, slotId: slot._id, doctorId, patientId, doctorName, clinic,
+      ...(source && { followUpOf: source }),
       ...(departmentSlug && { departmentSlug }), ...(specialization && { specialty: specialization }), startsAt, endsAt, mode, paymentRequired: true,
       sharedHistory: history.trim(), symptomLogs: [{ text: symptoms.trim(), recordedAt: now }],
       createdAt: now, updatedAt: now }, { session });

@@ -3,9 +3,10 @@ import { brandedPdf, date, ink, teal } from "../branded-pdf.js";
 export function sendClinicalPdf(res, visit, type, patientName) {
   const notes = type === "notes";
   const title = notes ? "Consultation notes" : "Prescription";
-  const reference = (notes ? "CN-" : "RX-") + visit._id;
   const doc = visit.documents[type];
-  const { pdf, label, rule } = brandedPdf(res, title, `ClinicHop-${type}-${visit._id}.pdf`, {
+  const suffix = notes ? "" : "-v" + doc.version;
+  const reference = (notes ? "CN-" : "RX-") + visit._id + suffix;
+  const { pdf, label, rule } = brandedPdf(res, title, `ClinicHop-${type}-${visit._id}${suffix}.pdf`, {
     bufferPages: true, margins: { top: 88, bottom: 90, left: 42, right: 42 },
   });
   label("PRIVATE   /   CLINICAL RECORD", 405, 50, 9, teal, "Bold");
@@ -30,15 +31,18 @@ export function sendClinicalPdf(res, visit, type, patientName) {
     (visit.mode === "online" ? "Online" : visit.mode === "in_person" ? "In-person" : "Mode not recorded"));
 
   pdf.roundedRect(42, pdf.y + 8, 511, 32, 6).fill("#E5F6F2");
-  label(notes ? "Consultation notes" : "Prescription details", 54, pdf.y + 15, 12, teal, "Bold");
+  label(notes ? "Consultation notes" : `Version ${doc.version}   /   ${doc.current ? "Current at download" : "Superseded"}`, 54, pdf.y + 15, 12, teal, "Bold");
   pdf.font("Body").fontSize(12).fillColor(ink)
     .text(doc.text.replace(/\r\n?/g, "\n"), 44, pdf.y + 38, { width: 507, lineGap: 4 });
+  if (doc.reason) pdf.moveDown().font("Bold").fontSize(10).fillColor(teal)
+    .text("Amendment reason", { width: 507 }).font("Body").fillColor(ink).text(doc.reason, { width: 507 });
 
   const { count } = pdf.bufferedPageRange();
   for (let i = 0; i < count; i++) {
     pdf.switchToPage(i);
     if (i) {
       label("ClinicHop   /   " + title, 42, 40, 13, teal, "Bold");
+      if (!notes) label(doc.current ? "Current at download" : "Superseded", 440, 42, 10, teal, "Bold");
       rule(68);
     }
     rule(765);

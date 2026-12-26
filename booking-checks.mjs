@@ -82,6 +82,48 @@ export async function checkBooking({ db, base, register }) {
 
   const path = "patient/appointments";
   const body = { slotId: id, version: original.slots[0].version, symptoms: "Private symptom", history: "Private history" };
+  const { insertedId: originVisit } = await visits.insertOne({ doctorId: doctor.id, patientId: patient.id,
+    doctorName: approved.doctorName, startsAt: past, createdAt: past, status: "completed", paymentStatus: "paid",
+    documents: { prescription: { text: "Original", issuedAt: past } } });
+  const linked = { ...body, followUpOf: String(originVisit) };
+  const inventory = process.env.SUPPORT_SHARED_USER_IDS;
+  process.env.SUPPORT_SHARED_USER_IDS = [doctor.id, admin.id].join(",");
+  await api(path, patient, body, 403);
+  await api("admin/appointments", admin, null, 403);
+  await api("admin/transactions", admin, null, 403);
+  process.env.SUPPORT_SHARED_USER_IDS = inventory;
+  await api(path, patient, linked, 404);
+  const recommendation = { date, instructions: "Synthetic follow-up" };
+  const endpoint = "operator/appointments/" + originVisit + "/follow-up";
+  await api(endpoint, doctor, { ...recommendation, date: "2025-02-30" }, 400);
+  await api(endpoint, doctor, recommendation, 204);
+  await api(endpoint, doctor, recommendation, 409);
+  assert.equal((await api("patient/history", patient)).items[0].followUp.instructions, recommendation.instructions);
+  await api(path, other, linked, 404);
+  const follow = await api(path, patient, linked, 201);
+  const target = { _id: new ObjectId(follow._id) };
+  const child = await visits.findOne(target);
+  assert.ok(child.followUpOf.equals(originVisit));
+  assert.equal(child.paymentStatus, "unpaid");
+  assert.equal(child.documents, undefined);
+  await api(path, patient, linked, 409);
+  const visitPath = "operator/appointments/" + follow._id;
+  await api(visitPath + "/previous-prescription", doctor, null, 404);
+  await api(path + "/" + follow._id + "/cancel", patient, {}, 200, "PATCH");
+  body.version = (await api(detail)).slots[0].version;
+  const { insertedId: active } = await visits.insertOne({ ...child, _id: new ObjectId(), slotId: new ObjectId(),
+    status: "in_progress", paymentStatus: "paid", startsAt: past, endsAt: past });
+  const activePath = "operator/appointments/" + active;
+  await visits.updateOne({ _id: active }, { $set: { patientId: other.id } });
+  await api(activePath + "/previous-prescription", doctor, null, 404);
+  await visits.updateOne({ _id: active }, { $set: { patientId: patient.id } });
+  const copy = await api(activePath + "/previous-prescription", doctor);
+  assert.equal(copy.text, "Original");
+  await api(activePath + "/documents/prescription", doctor, { text: copy.text + " edited", revision: 0, issue: false }, 204, "PUT");
+  await api(activePath + "/previous-prescription", doctor, null, 404);
+  assert.equal((await visits.findOne({ _id: originVisit })).documents.prescription.text, "Original");
+  await visits.deleteMany({ _id: { $in: [originVisit, active, target._id] } });
+  console.log("PASS linked booking, ownership, collision, cancellation and editable draft isolation");
   const category = (await api("admin/departments", admin)).rows.find(d => d.slug === "neurology");
   const rename = (name, active = true) => api("admin/departments/" + category._id, admin,
     { name, active, description: category.description }, 204, "PATCH");

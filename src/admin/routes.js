@@ -4,9 +4,11 @@ import { client, db } from "../config/db.js";
 import { requireJwt, requireRole, roles } from "../middlewares/authorization.js";
 import { catalog as departmentCatalog, matchesName, resolveDepartment } from "../booking/departments.js";
 import { registerReports } from "./reports.js";
+import { requireIndividual } from "../clinical-access.js";
 
 export const admin = Router();
 admin.use(requireJwt, requireRole("admin"));
+admin.use(["/appointments", "/transactions"], requireIndividual);
 registerReports(admin);
 
 const users = db.collection("user");
