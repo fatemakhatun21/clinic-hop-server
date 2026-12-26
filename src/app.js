@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { personalProfile } from "./personal-profile.js";
 import express from "express";
 import { toNodeHandler } from "better-auth/node";
@@ -16,7 +17,13 @@ import { admin, publicDepartments } from "./admin/routes.js";
 const app = express();
 
 app.disable("x-powered-by");
-
+app.get("/googlec8e062d19f3e2c9d.html", (req, res) => {
+  res.sendFile(
+    fileURLToPath(
+      new URL("../googlec8e062d19f3e2c9d.html", import.meta.url)
+    )
+  );
+});
 app.use(
   cors({
     origin: origins,
