@@ -1,3 +1,5 @@
+import { checkedOrigin } from "../config/origin.js";
+
 const sandbox = "https://sandbox.sslcommerz.com";
 export const provider = "sslcommerz-sandbox";
 const validId = value => typeof value === "string" && /^[a-zA-Z0-9._:-]{1,80}$/.test(value);
@@ -10,7 +12,7 @@ function credentials() {
 
 export function callbackOrigin() {
   credentials();
-  const url = new URL(process.env.SSLCOMMERZ_CALLBACK_ORIGIN || process.env.BETTER_AUTH_URL);
+  const url = new URL(checkedOrigin(process.env.SSLCOMMERZ_CALLBACK_ORIGIN || process.env.BETTER_AUTH_URL));
   if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))) {
     throw new Error("Invalid callback origin");
   }
@@ -33,7 +35,7 @@ async function request(path, fields, post = false) {
   return response.json();
 }
 
-export async function initiate(payment, patient, billing) {
+export async function initiate(payment) {
   const base = callbackOrigin() + "/api/payments/sslcommerz/";
   const callback = event => base + event + "?ref=" + payment.transactionId;
   const result = await request("/gwprocess/v4/api.php", {
@@ -41,8 +43,8 @@ export async function initiate(payment, patient, billing) {
     success_url: callback("success"), fail_url: callback("fail"), cancel_url: callback("cancel"), ipn_url: base + "ipn",
     value_a: String(payment.appointmentId), shipping_method: "NO", num_of_item: "1",
     product_name: "Service reservation", product_category: "Service", product_profile: "general",
-    cus_add1: billing.address, cus_city: billing.city, cus_postcode: billing.postcode, cus_country: "Bangladesh",
-    cus_name: patient.name.slice(0, 50), cus_email: patient.email, cus_phone: patient.phone.replace(/[^+\d]/g, ""),
+    cus_add1: "Demo Street 1", cus_city: "Dhaka", cus_postcode: "1000", cus_country: "Bangladesh",
+    cus_name: "ClinicHop Demo", cus_email: "checkout@example.com", cus_phone: "01000000000",
   }, true);
   if (result.status === "FAILED") return null;
   if (result.status !== "SUCCESS" || !hosted(result.GatewayPageURL)) throw new Error("Invalid checkout");

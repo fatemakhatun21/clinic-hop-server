@@ -54,7 +54,7 @@ export function registrationPhoto(origins) {
         });
         const result = await response.json();
         const url = URL.parse(result.data?.url);
-        if (!response.ok || !result.success || url?.origin !== "https://i.ibb.co") {
+        if (!response.ok || !result.success || url?.origin !== "https://i.ibb.co" || url.username || url.password) {
           return res.sendStatus(502);
         }
         res.json({ image: url.href });

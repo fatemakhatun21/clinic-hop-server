@@ -9,7 +9,7 @@ export function sendReceipt(res, payment) {
   pdf.on("error", () => res.destroy());
   pdf.pipe(res);
   pdf.fillColor("#006d65").font("Helvetica-Bold").fontSize(22).text("ClinicHop");
-  pdf.moveDown(2).fillColor("#173541").fontSize(28).text("Payment receipt");
+  pdf.moveDown(2).fillColor("#173541").fontSize(28).text("Demo payment receipt");
   if (payment.provider === "sslcommerz-sandbox") {
     pdf.moveDown().fontSize(12).text("SSLCommerz sandbox - test payment only");
     pdf.text("Verified " + payment.verifiedAt.toUTCString());

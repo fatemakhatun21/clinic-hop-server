@@ -15,7 +15,7 @@ export async function checkPayments({ db, base, patient, other, admin, register 
   Object.assign(process.env, { SSLCOMMERZ_STORE_ID: "test", SSLCOMMERZ_STORE_PASSWORD: "test",
     SSLCOMMERZ_IS_LIVE: "false", SSLCOMMERZ_CALLBACK_ORIGIN: "http://localhost:5000" });
   const local = globalThis.fetch;
-  const billing = { address: "Test address", city: "Dhaka", postcode: "1000" };
+  const billing = {};
   let sessions = 0;
   let fields;
   let response;
@@ -62,16 +62,8 @@ export async function checkPayments({ db, base, patient, other, admin, register 
     assert.equal((await api(a.pay, admin, billing)).status, 403);
     assert.equal((await api(a.pay, other, billing)).status, 404);
     assert.equal((await api(a.pay, patient, { ...billing, amount: 1 })).status, 400);
-    const invalidProfile = await book(other);
-    for (const phone of [null, "12", "invalid", 123456789]) {
-      await users.updateOne({ _id: other.id }, { $set: { phone } });
-      const rejected = await api(invalidProfile.pay, other, billing);
-      assert.equal(rejected.status, 422);
-      assert.deepEqual(await rejected.json(), { field: "phone" });
-    }
+    await users.updateOne({ _id: patient.id }, { $unset: { phone: "" } });
     assert.equal(sessions, 0);
-    assert.equal(await payments.countDocuments({ appointmentId: invalidProfile.id }), 0);
-    await users.updateOne({ _id: other.id }, { $set: { phone: "01700000000" } });
     process.env.SSLCOMMERZ_IS_LIVE = "true";
     assert.equal((await api(a.pay, patient, billing)).status, 503);
     process.env.SSLCOMMERZ_IS_LIVE = "false";
@@ -81,6 +73,9 @@ export async function checkPayments({ db, base, patient, other, admin, register 
     const resumed = await api(a.pay, patient, billing);
     assert.equal(resumed.status, 200);
     assert.equal(sessions, 1);
+    assert.equal((await payments.findOne({ appointmentId: a.id })).syntheticCustomer, true);
+    assert.equal(fields.cus_email, "checkout@example.com");
+    assert.equal(fields.cus_phone, "01000000000");
     assert.equal(fields.total_amount, "600.00");
     assert.equal(fields.value_a, String(a.id));
     assert.ok(!JSON.stringify(fields).includes("private intake"));
@@ -127,6 +122,7 @@ export async function checkPayments({ db, base, patient, other, admin, register 
     await slots.updateOne({ _id: late.slotId }, elapsed);
     await (await import("./src/booking/reservations.js")).expireReservations();
     const replacement = await book(other, await slots.findOne({ _id: late.slotId }));
+    assert.equal((await api(replacement.pay, other, { address: "Private" })).status, 400);
     response = proof(fields.tran_id, { status: "VALIDATED" });
     await callback("ipn", response.tran_id, response.val_id);
     assert.equal((await visits.findOne({ _id: late.id })).status, "cancelled");

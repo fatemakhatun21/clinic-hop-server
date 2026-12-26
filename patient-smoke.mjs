@@ -49,7 +49,7 @@ try {
       method: "POST", headers: { origin, "Content-Type": "application/json" },
       body: JSON.stringify({
         name: "Test", email: randomUUID() + "@example.org", password: "Aa" + randomUUID(),
-        requestedRole: role, image: "https://example.org/image.png",
+        requestedRole: role, image: "https://i.ibb.co/test/avatar.png",
       }),
     });
     assert.equal(signup.status, 200);

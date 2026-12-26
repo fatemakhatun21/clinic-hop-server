@@ -1,8 +1,9 @@
 import { APIError } from "better-auth/api";
 import { createLocalJWKSet, jwtVerify } from "jose";
 import { jwt } from "better-auth/plugins";
+import { checkedOrigin } from "./origin.js";
 
-export const issuer = new URL(process.env.BETTER_AUTH_URL).origin;
+export const issuer = checkedOrigin(process.env.BETTER_AUTH_URL);
 export const audience = issuer + "/api";
 
 export const accessTokens = jwt({

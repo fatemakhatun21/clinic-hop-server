@@ -28,7 +28,7 @@ async function lockReservation(visit, session) {
     { $inc: { scheduleVersion: 1 } }, { session });
   if (!profile.matchedCount || !(await users.updateOne({ _id: doctorId, ...eligible }, guard, { session })).matchedCount) return;
   const patient = await users.findOneAndUpdate({ _id: patientId, role: "patient", suspended: { $ne: true } },
-    guard, { session, projection: { name: 1, email: 1, phone: 1 } });
+    guard, { session, projection: { _id: 1 } });
   if (!patient) return;
   const slot = await slots.findOne({ _id: slotId, doctorId, appointmentId: visit._id, status: "held",
     startsAt: visit.startsAt, endsAt: visit.endsAt, mode: visit.mode, holdExpiresAt: visit.holdExpiresAt,
@@ -39,11 +39,7 @@ async function lockReservation(visit, session) {
 }
 
 export async function checkout(req, res) {
-  const billing = req.body;
-  if (!billing || Object.keys(billing).length !== 3 ||
-      !["address", "city", "postcode"].every(k => typeof billing[k] === "string" &&
-        billing[k].trim() && billing[k].length <= 50 && !/[\x00-\x1f]/.test(billing[k])) ||
-      !/^\d{4}$/.test(billing.postcode)) return res.sendStatus(400);
+  if (!req.body || Array.isArray(req.body) || Object.keys(req.body).length) return res.sendStatus(400);
   const attempt = await atomic(async session => {
     const visit = await visits.findOne(req.ownedRecord, { session });
     if (!visit) return { code: 404 };
@@ -51,10 +47,6 @@ export async function checkout(req, res) {
     if (!patient) return { code: 409 };
     if (!await db.collection("session").findOne({ _id: req.sessionId, userId: patient._id,
       expiresAt: { $gt: new Date() } }, { session })) return { code: 401 };
-    if (typeof patient.phone !== "string" || !/^\+?\d{7,15}$/.test(patient.phone.replace(/[ ()-]/g, ""))) {
-      return { code: 422, field: "phone" };
-    }
-    if (!patient.email || patient.email.length > 50) return { code: 422, field: "email" };
     try { callbackOrigin(); } catch { return { code: 503 }; }
     if (!validFee(visit.feeMinor)) return { code: 400 };
     const appointmentId = visit._id;
@@ -62,28 +54,27 @@ export async function checkout(req, res) {
       { status: { $in: ["pending", "paid"] } }, { reviewReason: { $exists: true } },
     ] }, { session, sort: { reviewReason: -1 } });
     if (existing) {
-      if (existing.status === "pending" && !existing.reviewReason && existing.provider === provider &&
+      if (existing.status === "pending" && !existing.reviewReason && existing.provider === provider && existing.syntheticCustomer === true &&
           existing.patientId.equals(patient._id) && existing.amountMinor === visit.feeMinor &&
           existing._id.equals(visit.paymentAttemptId) && hosted(existing.checkoutUrl)) return { url: existing.checkoutUrl };
       return { code: 409 };
     }
     const payment = { _id: new ObjectId(), transactionId: "CH" + randomBytes(14).toString("hex"),
-      provider, appointmentId, patientId: visit.patientId, amountMinor: visit.feeMinor, currency: "BDT",
+      provider, syntheticCustomer: true, appointmentId, patientId: visit.patientId, amountMinor: visit.feeMinor, currency: "BDT",
       status: "pending", createdAt: new Date(), expiresAt: visit.holdExpiresAt };
     const claim = await visits.updateOne({ ...req.ownedRecord, ...pending, holdExpiresAt: { $gt: new Date() } },
       { $set: { paymentAttemptId: payment._id, updatedAt: new Date() } }, { session });
     if (!claim.matchedCount) return { code: 409 };
     await payments.insertOne(payment, { session });
-    return { payment, patient };
+    return { payment };
   });
-  if (attempt.field) return res.status(422).json({ field: attempt.field });
   if (attempt.code) return res.sendStatus(attempt.code);
   if (attempt.url) return res.json({ url: attempt.url });
-  const { payment, patient } = attempt;
+  const { payment } = attempt;
   // Never perform external side effects inside a retryable transaction.
   let url;
   try {
-    url = await initiate(payment, patient, billing);
+    url = await initiate(payment);
   } catch {
     await payments.updateOne({ _id: payment._id, status: "pending", reviewReason: { $exists: false } },
       { $set: { reviewReason: "initialization uncertain", updatedAt: new Date() } });

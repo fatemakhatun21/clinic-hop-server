@@ -1,8 +1,9 @@
-import { accessTokens } from "./jwt.js";
+import { checkedOrigin } from "./origin.js";
+import { accessTokens, issuer } from "./jwt.js";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 
-export const origins = (process.env.CLIENT_URL || "http://localhost:3000")
-  .split(",").map((url) => new URL(url.trim()).origin);
+export const origins = (process.env.CLIENT_URL || (process.env.NODE_ENV === "production" ? "" : "http://localhost:3000"))
+  .split(",").map((url) => checkedOrigin(url.trim()));
 
 const publicPaths = new Set([
   "/token", "/jwks",
@@ -20,18 +21,22 @@ function validateProfile({ name, image }, required) {
   }
   if (!required && image === undefined) return;
   const url = typeof image === "string" && URL.parse(image);
-  if (!url || !/^https?:\/\//i.test(image) || /\s/.test(image) || url.username || url.password) {
-    invalid("Enter a full HTTP or HTTPS image URL.");
-  }
+  const approved = url && !url.username && !url.password && !/\s/.test(image) && (
+    (url.protocol === "https:" && /^(i\.ibb\.co|lh[0-9]+\.googleusercontent\.com)$/.test(url.host)) ||
+    origins.some(origin => image === origin + "/brand/avatar.svg")
+  );
+  if (!approved) invalid("Choose the default avatar or upload a profile photo.");
 }
 
 export const authOptions = {
   plugins: [accessTokens],
-  baseURL: process.env.BETTER_AUTH_URL,
+  baseURL: issuer,
   trustedOrigins: origins,
 
   advanced: {
-    ...(process.env.BETTER_AUTH_URL?.startsWith("https://")
+    disableOriginCheck: false,
+    disableCSRFCheck: false,
+    ...(issuer.startsWith("https://")
       ? {
           useSecureCookies: true,
           defaultCookieAttributes: {

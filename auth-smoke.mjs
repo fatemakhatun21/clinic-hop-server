@@ -17,6 +17,9 @@ async function call(path, body, origin = process.env.CLIENT_URL.split(",")[0]) {
       cookie: [...cookies].map(([k,v]) => k + "=" + v).join("; ") },
     body: JSON.stringify(body),
   });
+  if (res.headers.get("x-content-type-options") !== "nosniff" ||
+      res.headers.get("referrer-policy") !== "no-referrer" ||
+      res.headers.get("x-frame-options") !== "DENY") throw Error("Missing authentication security headers");
   const headers = res.headers.getSetCookie();
   for (const header of headers) {
     const [key, value] = header.split(";")[0].split("=");
@@ -66,10 +69,11 @@ try {
   check(keys.length && keys.every(key => !key.d && key.kid), "public JWKS");
   const password = "Ab" + randomUUID();
   const signup = "sign-up/email";
-  const account = { name: "ClinicHop QA", image: "https://example.org/avatar.png",
+  const account = { name: "ClinicHop QA", image: "https://i.ibb.co/test/avatar.png",
     email: randomUUID() + "@example.org", password, requestedRole: "operator" };
   check((await call(signup, account, "https://example.invalid")).status === 403, "origin");
   for (const patch of [{password:"Abc"}, {password:"abcdef"}, {password:"ABCDEF"},
+      {image:"https://example.org/avatar.png"}, {image:"http://i.ibb.co/unsafe.png"},
       {requestedRole:"admin"}, {role:"admin"}, {operatorVerified:true}, {suspended:false}]) {
     check((await call(signup, {...account, ...patch})).status === 400, "registration denied");
   }

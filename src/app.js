@@ -17,6 +17,17 @@ import { admin, publicDepartments } from "./admin/routes.js";
 const app = express();
 
 app.disable("x-powered-by");
+app.use((req, res, next) => {
+  res.set({
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  });
+  if (process.env.NODE_ENV === "production") res.set("Strict-Transport-Security", "max-age=31536000");
+  next();
+});
 app.get("/googlec8e062d19f3e2c9d.html", (req, res) => {
   res.sendFile(
     fileURLToPath(
